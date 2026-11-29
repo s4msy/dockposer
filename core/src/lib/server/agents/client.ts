@@ -132,7 +132,20 @@ export async function agentStream(
 	}).catch((e) => {
 		throw new AgentError(`Agent nicht erreichbar: ${e?.cause?.code ?? e.message}`);
 	});
-	if (!res.ok || !res.body) throw new AgentError(`Agent antwortet mit ${res.status}`, res.status);
+	if (!res.ok || !res.body) {
+		// Die Begründung des Agents mitgeben — „404" allein sagt nicht, was fehlt
+		const detail = await res
+			.text()
+			.then((t) => {
+				try {
+					return (JSON.parse(t) as { error?: string }).error ?? t;
+				} catch {
+					return t;
+				}
+			})
+			.catch(() => '');
+		throw new AgentError(`Agent antwortet mit ${res.status}${detail ? `: ${detail.trim().slice(0, 300)}` : ''}`, res.status);
+	}
 	return res;
 }
 

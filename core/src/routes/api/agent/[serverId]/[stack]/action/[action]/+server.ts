@@ -31,7 +31,7 @@ export const POST: RequestHandler = async ({ locals, params, url }) => {
 		const upstream = await agentStream(
 			server.baseUrl,
 			decrypt(server.agentTokenEnc),
-			`/v1/${isPod ? 'pods' : 'stacks'}/${encodeURIComponent(params.stack)}/${params.action}`
+			`${agentBase(kind)}/${encodeURIComponent(params.stack)}/${params.action}${kind === 'podroot' ? '?scope=root' : ''}`
 		);
 
 		let body = upstream.body!;

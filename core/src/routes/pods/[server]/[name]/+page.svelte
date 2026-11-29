@@ -64,7 +64,10 @@
 		if (busy) return;
 		busy = action;
 		output = [];
-		pushLine(action === 'update' ? '$ podman auto-update …' : `$ systemctl --user ${action} …`, 'cmd');
+		pushLine(
+			action === 'update' ? '$ podman auto-update …' : `$ systemctl${data.scope === 'root' ? '' : ' --user'} ${action} …`,
+			'cmd'
+		);
 		try {
 			const res = await fetch(`${api}/action/${action}?kind=${data.kind}`, { method: 'POST' });
 			if (!res.ok) {

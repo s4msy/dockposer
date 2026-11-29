@@ -105,7 +105,7 @@ func TestHealthFromStatus(t *testing.T) {
 
 func TestReadPodAndServiceNames(t *testing.T) {
 	dir := t.TempDir()
-	podsDir = dir
+	sc := testScope(t, dir)
 	p := filepath.Join(dir, "paperless")
 	os.MkdirAll(p, 0o755)
 	os.WriteFile(filepath.Join(p, "paperless.pod"), []byte("[Pod]\n"), 0o644)
@@ -115,7 +115,7 @@ func TestReadPodAndServiceNames(t *testing.T) {
 	os.WriteFile(filepath.Join(p, "notes.txt"), []byte("egal"), 0o644)
 	os.MkdirAll(filepath.Join(dir, "leer"), 0o755)
 
-	def, ok := readPod("paperless")
+	def, ok := readPod(sc, "paperless")
 	if !ok {
 		t.Fatal("Pod nicht erkannt")
 	}
@@ -129,13 +129,13 @@ func TestReadPodAndServiceNames(t *testing.T) {
 	if len(def.Files) != 4 {
 		t.Errorf("Dateien = %v (notes.txt darf nicht dabei sein)", def.Files)
 	}
-	if _, ok := readPod("leer"); ok {
+	if _, ok := readPod(sc, "leer"); ok {
 		t.Error("Ordner ohne Quadlet-Dateien darf kein Pod sein")
 	}
-	if _, ok := readPod("../etc"); ok {
+	if _, ok := readPod(sc, "../etc"); ok {
 		t.Error("Pfad-Traversal nicht abgewiesen")
 	}
-	if got := len(listPods()); got != 1 {
+	if got := len(listPods(sc)); got != 1 {
 		t.Errorf("listPods = %d Pods, erwartet 1", got)
 	}
 }

@@ -4,6 +4,7 @@ import { and, eq, notInArray } from 'drizzle-orm';
 import { decrypt } from '#lib/server/crypto.ts';
 import { checkHealth, fetchStacks, fetchPods, type AgentStack } from './client';
 import { engine } from '#lib/server/alerts/engine.ts';
+import type { StackKind } from '#lib/updates.ts';
 
 // Zieht Health + Stack-Liste von einem Agent und aktualisiert den DB-Cache.
 // Grundsatz: bei Konflikt gewinnt der Agent/das Dateisystem.
@@ -25,9 +26,11 @@ export async function syncServer(server: typeof servers.$inferSelect): Promise<v
 			})
 			.where(eq(servers.id, server.id));
 
-		const lists: { kind: 'stack' | 'pod'; items: AgentStack[] }[] = [
+		const podItems = pods?.enabled ? await fetchPods(server.baseUrl, token) : [];
+		const lists: { kind: StackKind; items: AgentStack[] }[] = [
 			{ kind: 'stack', items: dockerEnabled ? await fetchStacks(server.baseUrl, token) : [] },
-			{ kind: 'pod', items: pods?.enabled ? await fetchPods(server.baseUrl, token) : [] }
+			{ kind: 'pod', items: podItems.filter((p) => (p.scope ?? 'user') === 'user') },
+			{ kind: 'podroot', items: podItems.filter((p) => p.scope === 'root') }
 		];
 
 		for (const { kind, items } of lists) {

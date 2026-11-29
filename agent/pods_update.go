@@ -19,7 +19,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"os/exec"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -37,8 +37,8 @@ type podImage struct {
 
 // RepoDigests über die vollständige JSON-Ausgabe — Einzel-Templates haben sich
 // in Podman 6 schon einmal im Format geändert.
-func podmanImageDigests(ctx context.Context, image string) []string {
-	out, err := run(ctx, "", 15*time.Second, "podman", "image", "inspect", image)
+func podmanImageDigests(ctx context.Context, sc *podScope, image string) []string {
+	out, err := sc.output(ctx, 15*time.Second, "podman", "image", "inspect", image)
 	if err != nil {
 		return nil
 	}
@@ -56,7 +56,7 @@ func serviceOf(c podmanContainer) string {
 }
 
 func podImages(ctx context.Context, def podDef) ([]podImage, error) {
-	all, err := podmanPs(ctx)
+	all, err := podmanPs(ctx, def.Scope)
 	if err != nil {
 		return nil, err
 	}
@@ -75,7 +75,7 @@ func podImages(ctx context.Context, def podDef) ([]podImage, error) {
 		if ref == "" {
 			ref = c.Image
 		}
-		digests := podmanImageDigests(ctx, ref)
+		digests := podmanImageDigests(ctx, def.Scope, ref)
 		first := ""
 		if len(digests) > 0 {
 			first = digests[0]
@@ -103,7 +103,7 @@ func handlePodImages(w http.ResponseWriter, r *http.Request) {
 }
 
 func podPsRows(ctx context.Context, def podDef) ([]psRow, error) {
-	all, err := podmanPs(ctx)
+	all, err := podmanPs(ctx, def.Scope)
 	if err != nil {
 		return nil, err
 	}
@@ -139,7 +139,7 @@ func handlePodUpdate(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	mu, _ := podLocks.LoadOrStore(def.Name, &sync.Mutex{})
+	mu, _ := podLocks.LoadOrStore(def.lockKey(), &sync.Mutex{})
 	lock := mu.(*sync.Mutex)
 	if !lock.TryLock() {
 		httpErr(w, 409, "Auf diesem Pod läuft bereits eine Aktion")
@@ -180,7 +180,8 @@ func handlePodUpdate(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	emit("── Update über podman auto-update ──")
-	all, err := podmanPs(ctx)
+	sc := def.Scope
+	all, err := podmanPs(ctx, sc)
 	if err != nil {
 		emit(err.Error())
 		result("failed", map[string]any{"stage": "snapshot", "reason": err.Error()})
@@ -206,7 +207,7 @@ func handlePodUpdate(w http.ResponseWriter, r *http.Request) {
 			emit("  " + svc + ": kein AutoUpdate= in der .container-Datei — bleibt unverändert")
 			continue
 		}
-		digests := podmanImageDigests(ctx, c.ImageID)
+		digests := podmanImageDigests(ctx, sc, c.ImageID)
 		if len(digests) > 0 {
 			oldDigests[svc] = digests[0]
 			emit(fmt.Sprintf("  %s: %s  [AutoUpdate=%s]", svc, shortDigest(digests[0]), policy))
@@ -238,7 +239,7 @@ func handlePodUpdate(w http.ResponseWriter, r *http.Request) {
 	// Pull + Neustart + Podmans eigener Rollback bei gescheitertem Neustart
 	emit("podman auto-update …")
 	args := append([]string{"auto-update", "--format", "json"}, filters...)
-	cmd := exec.CommandContext(ctx, "podman", args...)
+	cmd := sc.cmd(ctx, "podman", args...)
 	var stdout bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &sseWriter{w: w, f: f}
@@ -326,7 +327,7 @@ func podRollback(ctx context.Context, def podDef, updated map[string]bool, oldID
 		if oldIDs[svc] == "" || refs[svc] == "" {
 			continue
 		}
-		if out, err := run(ctx, "", 30*time.Second, "podman", "tag", oldIDs[svc], refs[svc]); err != nil {
+		if out, err := def.Scope.run(ctx, "", 30*time.Second, "podman", "tag", oldIDs[svc], refs[svc]); err != nil {
 			emit("  " + svc + ": Zurücktaggen fehlgeschlagen: " + firstLine(out))
 			continue
 		}
@@ -338,7 +339,7 @@ func podRollback(ctx context.Context, def podDef, updated map[string]bool, oldID
 		return
 	}
 	sort.Strings(restart)
-	if out, err := run(ctx, "", 3*time.Minute, "systemctl", append([]string{"--user", "restart"}, restart...)...); err != nil {
+	if out, err := def.Scope.run(ctx, "", 3*time.Minute, "systemctl", def.Scope.systemctl(append([]string{"restart"}, restart...)...)...); err != nil {
 		emit("Neustart fehlgeschlagen: " + firstLine(out))
 		result("failed", map[string]any{"stage": "rollback", "reason": reason + " — Neustart beim Rollback fehlgeschlagen", "old_digests": oldDigests})
 		return
@@ -368,19 +369,23 @@ func podRollback(ctx context.Context, def podDef, updated map[string]bool, oldID
 const autoUpdateTimer = "podman-auto-update.timer"
 
 type timerState struct {
-	Enabled    bool   `json:"enabled"`
-	Active     bool   `json:"active"`
-	NextRun    string `json:"next_run,omitempty"`    // RFC3339
-	LastRun    string `json:"last_run,omitempty"`    // RFC3339
-	LastResult string `json:"last_result,omitempty"` // success, exit-code, …
+	Enabled bool   `json:"enabled"`
+	Active  bool   `json:"active"`
+	NextRun string `json:"next_run,omitempty"` // RFC3339 — Kalenderzeit, ohne Zufallsversatz
+	// Podmans Timer verschiebt jeden Lauf um einen zufälligen Versatz
+	// (RandomizedDelaySec=900), damit nicht alle Hosts gleichzeitig ziehen.
+	// Die tatsächliche Startzeit liegt in [next_run, next_run+random_delay_sec].
+	RandomDelaySec int    `json:"random_delay_sec,omitempty"`
+	LastRun        string `json:"last_run,omitempty"`    // RFC3339
+	LastResult     string `json:"last_result,omitempty"` // success, exit-code, …
 }
 
-func systemdShow(ctx context.Context, unit string, props ...string) map[string]string {
-	args := []string{"--user", "show", unit, "--timestamp=unix"}
+func systemdShow(ctx context.Context, sc *podScope, unit string, props ...string) map[string]string {
+	args := []string{"show", unit, "--timestamp=unix"}
 	for _, p := range props {
 		args = append(args, "-p", p)
 	}
-	out, _ := run(ctx, "", 10*time.Second, "systemctl", args...)
+	out, _ := sc.output(ctx, 10*time.Second, "systemctl", sc.systemctl(args...)...)
 	res := map[string]string{}
 	for _, line := range strings.Split(out, "\n") {
 		if k, v, ok := strings.Cut(strings.TrimSpace(line), "="); ok {
@@ -409,14 +414,27 @@ func unixStamp(v string) string {
 	return ""
 }
 
-func readTimerState(ctx context.Context) timerState {
-	t := systemdShow(ctx, autoUpdateTimer, "UnitFileState", "ActiveState", "NextElapseUSecRealtime", "LastTriggerUSec")
-	s := systemdShow(ctx, "podman-auto-update.service", "Result")
+func readTimerState(ctx context.Context, sc *podScope) timerState {
+	t := systemdShow(ctx, sc, autoUpdateTimer, "UnitFileState", "ActiveState", "NextElapseUSecRealtime",
+		"LastTriggerUSec", "TimersCalendar", "RandomizedDelayUSec")
+	s := systemdShow(ctx, sc, "podman-auto-update.service", "Result")
 	st := timerState{
 		Enabled: t["UnitFileState"] == "enabled",
 		Active:  t["ActiveState"] == "active",
-		NextRun: unixStamp(t["NextElapseUSecRealtime"]),
 		LastRun: unixStamp(t["LastTriggerUSec"]),
+	}
+	// NextElapseUSecRealtime enthält den Zufallsversatz und wird bei jedem
+	// Start neu gewürfelt — angezeigt wird lieber die Kalenderzeit dahinter.
+	if m := calendarNextRe.FindStringSubmatch(t["TimersCalendar"]); m != nil {
+		st.NextRun = unixStamp(m[1])
+	}
+	if st.NextRun == "" {
+		st.NextRun = unixStamp(t["NextElapseUSecRealtime"])
+	} else {
+		st.RandomDelaySec = int(parseTimespan(t["RandomizedDelayUSec"]).Seconds())
+	}
+	if !st.Active {
+		st.NextRun, st.RandomDelaySec = "", 0
 	}
 	if st.LastRun != "" {
 		st.LastResult = s["Result"]
@@ -424,19 +442,40 @@ func readTimerState(ctx context.Context) timerState {
 	return st
 }
 
+var calendarNextRe = regexp.MustCompile(`next_elapse=([^;}]+?)\s*[;}]`)
+
+// systemd-Zeitspanne: "15min", "1h 30min", "900s", "500ms", "0"
+func parseTimespan(v string) time.Duration {
+	units := map[string]time.Duration{
+		"us": time.Microsecond, "usec": time.Microsecond, "ms": time.Millisecond, "msec": time.Millisecond,
+		"s": time.Second, "sec": time.Second, "min": time.Minute, "m": time.Minute,
+		"h": time.Hour, "hr": time.Hour, "d": 24 * time.Hour,
+	}
+	var total time.Duration
+	for _, m := range timespanRe.FindAllStringSubmatch(v, -1) {
+		n, _ := strconv.ParseFloat(m[1], 64)
+		if u, ok := units[m[2]]; ok {
+			total += time.Duration(n * float64(u))
+		}
+	}
+	return total
+}
+
+var timespanRe = regexp.MustCompile(`(\d+(?:\.\d+)?)\s*([a-z]+)`)
+
 // GET /v1/pods-autoupdate
 func handleAutoUpdateTimer(w http.ResponseWriter, r *http.Request) {
-	if !podsEnabled {
-		httpErr(w, 404, "Pods sind auf diesem Server nicht aktiv")
+	sc := scopeOrFail(w, r)
+	if sc == nil {
 		return
 	}
-	writeJSON(w, readTimerState(r.Context()))
+	writeJSON(w, readTimerState(r.Context(), sc))
 }
 
 // POST /v1/pods-autoupdate {"enabled": true|false}
 func handleAutoUpdateTimerSet(w http.ResponseWriter, r *http.Request) {
-	if !podsEnabled {
-		httpErr(w, 404, "Pods sind auf diesem Server nicht aktiv")
+	sc := scopeOrFail(w, r)
+	if sc == nil {
 		return
 	}
 	var req struct {
@@ -450,9 +489,9 @@ func handleAutoUpdateTimerSet(w http.ResponseWriter, r *http.Request) {
 	if req.Enabled {
 		verb = "enable"
 	}
-	if out, err := run(r.Context(), "", 30*time.Second, "systemctl", "--user", verb, "--now", autoUpdateTimer); err != nil {
-		httpErr(w, 500, "systemctl --user "+verb+" fehlgeschlagen: "+firstLine(out))
+	if out, err := sc.run(r.Context(), "", 30*time.Second, "systemctl", sc.systemctl(verb, "--now", autoUpdateTimer)...); err != nil {
+		httpErr(w, 500, sc.systemctlCmd()+" "+verb+" fehlgeschlagen: "+firstLine(out))
 		return
 	}
-	writeJSON(w, readTimerState(r.Context()))
+	writeJSON(w, readTimerState(r.Context(), sc))
 }

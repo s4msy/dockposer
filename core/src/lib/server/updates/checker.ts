@@ -14,7 +14,7 @@ import {
 import { credentialFor } from './credentials';
 
 export type { UpdateEntry } from '#lib/updates.ts';
-import type { UpdateEntry, StackKind } from '#lib/updates.ts';
+import { isPodKind, type UpdateEntry, type StackKind } from '#lib/updates.ts';
 
 type Server = typeof servers.$inferSelect;
 
@@ -153,7 +153,7 @@ export async function checkStackUpdates(
 		}
 		entries.push({ service: img.service, image: img.image, current, latest, status });
 	}
-	if (kind === 'pod') {
+	if (isPodKind(kind)) {
 		// Ohne AutoUpdate= fasst `podman auto-update` den Container nicht an —
 		// ein Update wäre nicht anwendbar, also auch nicht als solches melden.
 		const policy = new Map(images.map((i) => [i.service, i.auto_update ?? '']));

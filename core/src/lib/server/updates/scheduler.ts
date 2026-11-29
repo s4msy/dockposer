@@ -3,9 +3,9 @@
 import { db } from '#lib/server/db/index.ts';
 import { servers, stacks } from '#lib/server/db/schema.ts';
 import { eq } from 'drizzle-orm';
-import type { StackKind } from '#lib/updates.ts';
+import { isPodKind, podScopeOf, type StackKind } from '#lib/updates.ts';
 import { decrypt } from '#lib/server/crypto.ts';
-import { agentStream, fetchAutoUpdateTimer, fetchImages } from '#lib/server/agents/client.ts';
+import { agentStream, agentBase, fetchAutoUpdateTimer, fetchImages } from '#lib/server/agents/client.ts';
 import { checkStackUpdates, type UpdateEntry } from './checker';
 import { recordUpdateRun } from './run';
 import { syncUpdateAlert, clearUpdateAlert } from './notify';
@@ -14,14 +14,14 @@ const CHECK_INTERVAL_MS = Number(process.env.UPDATE_CHECK_HOURS ?? 6) * 3_600_00
 const INITIAL_DELAY_MS = 90_000;
 
 async function runPolicyUpdate(server: typeof servers.$inferSelect, stackName: string, kind: StackKind) {
-	console.log(`[updates] Auto-Update: ${server.name}/${stackName}${kind === 'pod' ? ' (Pod)' : ''}`);
+	console.log(`[updates] Auto-Update: ${server.name}/${stackName}`);
 	const startedAt = new Date();
 	let buffer = '';
 	try {
 		const res = await agentStream(
 			server.baseUrl,
 			decrypt(server.agentTokenEnc),
-			`/v1/${kind === 'pod' ? 'pods' : 'stacks'}/${encodeURIComponent(stackName)}/update`
+			`${agentBase(kind)}/${encodeURIComponent(stackName)}/update`
 		);
 		const reader = res.body!.getReader();
 		const decoder = new TextDecoder();
@@ -54,7 +54,7 @@ async function recordExternalPodUpdate(server: typeof servers.$inferSelect, stac
 		return;
 	}
 	if (!feed.length) return;
-	const images = await fetchImages(server.baseUrl, decrypt(server.agentTokenEnc), stack.name, 'pod');
+	const images = await fetchImages(server.baseUrl, decrypt(server.agentTokenEnc), stack.name, stack.kind);
 	const oldD: Record<string, string> = {};
 	const newD: Record<string, string> = {};
 	for (const img of images) {
@@ -70,20 +70,24 @@ async function recordExternalPodUpdate(server: typeof servers.$inferSelect, stac
 	const buffer =
 		'Außerhalb von Dockposer aktualisiert (podman-auto-update.timer oder manuell), erkannt beim Prüflauf.\n\n' +
 		`event: result\ndata: ${JSON.stringify({ result: 'success', old_digests: oldD, new_digests: newD })}\n\n`;
-	await recordUpdateRun(server.id, stack.name, 'policy', buffer, new Date(), 'pod');
+	await recordUpdateRun(server.id, stack.name, 'policy', buffer, new Date(), stack.kind);
 }
 
 async function checkAll() {
 	const allServers = await db.select().from(servers);
 	for (const server of allServers) {
-		// Pods: Automatisch heißt bei Podman der systemd-Timer des Servers — Dockposer
-		// führt dort nichts selbst aus, sondern prüft, meldet und protokolliert.
-		let podTimer = false;
-		if (server.podsEnabled) {
-			podTimer = await fetchAutoUpdateTimer(server.baseUrl, decrypt(server.agentTokenEnc))
-				.then((t) => t.enabled)
-				.catch(() => false);
-		}
+		// Pods: Automatisch heißt bei Podman der systemd-Timer — einer für die
+		// rootless, einer für die rootful Pods. Dockposer führt dort nichts selbst
+		// aus, sondern prüft, meldet und protokolliert.
+		const podTimer: Partial<Record<StackKind, boolean>> = {};
+		const timerOn = async (kind: StackKind) => {
+			if (podTimer[kind] === undefined) {
+				podTimer[kind] = await fetchAutoUpdateTimer(server.baseUrl, decrypt(server.agentTokenEnc), podScopeOf(kind))
+					.then((t) => t.enabled)
+					.catch(() => false);
+			}
+			return podTimer[kind]!;
+		};
 		const serverStacks = await db.select().from(stacks).where(eq(stacks.serverId, server.id));
 		for (const stack of serverStacks) {
 			try {
@@ -97,13 +101,14 @@ async function checkAll() {
 					await clearUpdateAlert(server.id, stack.name);
 					continue;
 				}
-				if (stack.kind === 'pod') {
+				if (isPodKind(stack.kind)) {
 					await recordExternalPodUpdate(server, stack).catch((e) =>
 						console.warn(`[updates] Abgleich fehlgeschlagen ${server.name}/${stack.name}:`, e)
 					);
-					const entries = await checkStackUpdates(server, stack.name, 'pod');
+					const entries = await checkStackUpdates(server, stack.name, stack.kind);
 					// Timer an: Er holt das Update selbst — keine „verfügbar"-Meldung
-					await syncUpdateAlert(server.id, stack.name, entries, podTimer ? 'auto' : 'manual', true);
+					const auto = await timerOn(stack.kind);
+					await syncUpdateAlert(server.id, stack.name, entries, auto ? 'auto' : 'manual', true);
 					continue;
 				}
 				const entries = await checkStackUpdates(server, stack.name, stack.kind);

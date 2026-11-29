@@ -23,7 +23,7 @@
 	<div class="card">
 		<div class="server-head">
 			<span class="server-name">{server.name}</span>
-			<small class="scope-badge">{server.scope === 'pods' ? t('git.scopePods') : t('git.scopeStacks')}</small>
+			<small class="scope-badge">{server.scope === 'pods' ? t('git.scopePods') : server.scope === 'pods-root' ? t('git.scopePodsRoot') : t('git.scopeStacks')}</small>
 			{#if server.status?.is_repo}
 				<span class="dot running" aria-label="Repo vorhanden"></span>
 			{:else if server.status?.git_installed === false}
@@ -51,9 +51,9 @@
 				</small>
 			</p>
 			{#if server.tracked.length > 0}
-				<p style="margin: 0 0 var(--space-2);"><small style="color: var(--color-text-dim);">{t(server.scope === 'pods' ? 'git.trackingForPods' : 'git.trackingFor', { stacks: server.tracked.join(', ') })}</small></p>
+				<p style="margin: 0 0 var(--space-2);"><small style="color: var(--color-text-dim);">{t(server.scope !== 'stacks' ? 'git.trackingForPods' : 'git.trackingFor', { stacks: server.tracked.join(', ') })}</small></p>
 			{:else}
-				<p style="margin: 0 0 var(--space-2);"><small style="color: var(--color-warn);">{t(server.scope === 'pods' ? 'git.noTrackingPods' : 'git.noTracking')}</small></p>
+				<p style="margin: 0 0 var(--space-2);"><small style="color: var(--color-warn);">{t(server.scope !== 'stacks' ? 'git.noTrackingPods' : 'git.noTracking')}</small></p>
 			{/if}
 		{:else}
 			<p style="color: var(--color-text-dim);">{t('git.noRepo', { path: server.path })}</p>
@@ -83,7 +83,7 @@
 
 					<label style="display: flex; align-items: center; gap: var(--space-2); margin-bottom: var(--space-2);">
 						<input type="checkbox" name="writeGitignore" checked style="width: auto; margin: 0;" />
-						{t(server.scope === 'pods' ? 'git.writeGitignorePods' : 'git.writeGitignore')}
+						{t(server.scope !== 'stacks' ? 'git.writeGitignorePods' : 'git.writeGitignore')}
 					</label>
 					{#if server.status?.gitignore}
 						<label style="display: flex; align-items: center; gap: var(--space-2); margin-bottom: var(--space-2);">

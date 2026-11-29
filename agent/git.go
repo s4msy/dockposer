@@ -60,19 +60,32 @@ const defaultPodsGitignore = `# Von Dockposer angelegt.
 .*.dockposer-tmp
 `
 
+// Git im Quadlet-Pfad eines Benutzers läuft als dieser Benutzer — als root
+// verweigerte Git das Repo („dubious ownership") und legte root-eigene
+// Objekte in sein Home.
 func gitRun(ctx context.Context, root string, args ...string) (string, error) {
+	if sc := scopeByDir(root); sc != nil {
+		return sc.run(ctx, root, 30*time.Second, "git", args...)
+	}
 	return run(ctx, root, 30*time.Second, "git", args...)
 }
 
-// gitScope: ?scope=pods → Repo im Quadlet-Pfad, sonst das Stacks-Repo.
-// Zwei getrennte Repos, damit Docker- und Podman-Seite unabhängig bleiben.
+// gitScope: ?scope=pods → Repo im rootless Quadlet-Pfad, ?scope=pods-root →
+// im rootful (/etc/containers/systemd), sonst das Stacks-Repo. Getrennte Repos,
+// damit die Bereiche unabhängig bleiben.
 func gitScope(w http.ResponseWriter, r *http.Request) (root, ignore string, ok bool) {
-	if r.URL.Query().Get("scope") == "pods" {
-		if !podsEnabled {
-			httpErr(w, 404, "Pods sind auf diesem Server nicht aktiv")
+	switch r.URL.Query().Get("scope") {
+	case "pods", "pods-root":
+		name := "user"
+		if r.URL.Query().Get("scope") == "pods-root" {
+			name = "root"
+		}
+		sc := scopeByName(name)
+		if sc == nil {
+			httpErr(w, 404, "Dieser Pod-Bereich ist auf diesem Server nicht aktiv")
 			return "", "", false
 		}
-		return podsDir, defaultPodsGitignore, true
+		return sc.Dir, defaultPodsGitignore, true
 	}
 	if !dockerEnabled() {
 		httpErr(w, 404, "Docker ist auf diesem Server nicht aktiv")
@@ -150,7 +163,9 @@ func handleGitInit(w http.ResponseWriter, r *http.Request) {
 	_, ignoreErr := os.Stat(ignorePath)
 	wroteIgnore := false
 	if req.WriteGitignore && (ignoreErr != nil || req.OverwriteIgnore) {
-		if err := os.WriteFile(ignorePath, []byte(defaultIgnore), 0o644); err != nil {
+		err := os.WriteFile(ignorePath, []byte(defaultIgnore), 0o644)
+		scopeByDir(root).own(ignorePath)
+		if err != nil {
 			httpErr(w, 500, ".gitignore nicht schreibbar: "+err.Error())
 			return
 		}
@@ -192,10 +207,11 @@ func gitCommitIn(ctx context.Context, root, name, message string) (bool, error) 
 	ignorePath := filepath.Join(root, ".gitignore")
 	if _, err := os.Stat(ignorePath); err != nil {
 		ign := defaultGitignore
-		if root == podsDir {
+		if scopeByDir(root) != nil {
 			ign = defaultPodsGitignore
 		}
 		os.WriteFile(ignorePath, []byte(ign), 0o644)
+		scopeByDir(root).own(ignorePath)
 		gitRun(ctx, root, "add", "--", ".gitignore")
 	}
 

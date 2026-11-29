@@ -52,10 +52,10 @@
 		<ul style="list-style:none; padding:0; margin:var(--space-2) 0 0;">
 			{#each stacksFor(server.id) as stack (stack.id)}
 				<li style="padding:0; border-top:1px solid var(--color-border);">
-					<a href="/{stack.kind === 'pod' ? 'pods' : 'stacks'}/{server.id}/{encodeURIComponent(stack.name)}" style="display:flex; align-items:center; gap:var(--space-2); padding:var(--space-3) 0; text-decoration:none; color:inherit; min-height:44px;">
+					<a href="/{stack.kind === 'stack' ? 'stacks' : 'pods'}/{server.id}/{encodeURIComponent(stack.name)}{stack.kind === 'podroot' ? '?scope=root' : ''}" style="display:flex; align-items:center; gap:var(--space-2); padding:var(--space-3) 0; text-decoration:none; color:inherit; min-height:44px;">
 					<span class="dot {stack.state}"></span>
 					{stack.name}
-					{#if stack.kind === 'pod'}<small class="kind-badge">Podman</small>{/if}
+					{#if stack.kind === 'pod'}<small class="kind-badge">Podman</small>{:else if stack.kind === 'podroot'}<small class="kind-badge">Podman · root</small>{/if}
 					{#if stack.state === 'partial'}
 						<small>{stack.servicesRunning}/{stack.servicesTotal}</small>
 					{:else if stack.state === 'unhealthy'}

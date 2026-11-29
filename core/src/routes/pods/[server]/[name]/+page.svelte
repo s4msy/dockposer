@@ -14,6 +14,10 @@
 	// Pods laufen über systemd. Die Seite folgt der Stack-Seite, damit sich beide
 	// gleich bedienen; Abfragen tragen ?kind=pod, der Core leitet sie an die
 	// Pod-Routen des Agents weiter.
+	// Formular-Aktionen ersetzen die Query der Seite — der Bereich muss mit
+	// Rootless und rootful haben je einen eigenen Timer
+	const timerScopeName = $derived(data.scope === 'root' ? `${data.server.name} (root)` : data.server.name);
+	const scopeQ = $derived(data.scope === 'root' ? '&scope=root' : '');
 	const api = $derived(`/api/agent/${data.server.id}/${encodeURIComponent(data.name)}`);
 
 	let output = $state<{ text: string; cls: string }[]>([]);
@@ -62,7 +66,7 @@
 		output = [];
 		pushLine(action === 'update' ? '$ podman auto-update …' : `$ systemctl --user ${action} …`, 'cmd');
 		try {
-			const res = await fetch(`${api}/action/${action}?kind=pod`, { method: 'POST' });
+			const res = await fetch(`${api}/action/${action}?kind=${data.kind}`, { method: 'POST' });
 			if (!res.ok) {
 				pushLine(`Fehler: ${res.status} ${await res.text()}`, 'err');
 				return;
@@ -108,7 +112,7 @@
 		output = [];
 		pushLine(`── Logs: ${containerName} ──`, 'cmd');
 		try {
-			const res = await fetch(`${api}/logs/${encodeURIComponent(containerName)}?tail=200&kind=pod`, {
+			const res = await fetch(`${api}/logs/${encodeURIComponent(containerName)}?tail=200&kind=${data.kind}`, {
 				signal: abort.signal
 			});
 			if (!res.ok) {
@@ -149,7 +153,7 @@
 				return;
 			}
 			try {
-				const res = await fetch(`${api}/status?kind=pod`);
+				const res = await fetch(`${api}/status?kind=${data.kind}`);
 				if (stopped) return;
 				if (!res.ok) throw new Error(String(res.status));
 				const body = await res.json();
@@ -215,8 +219,16 @@
 	// daneben farbig angezeigt und soll nicht doppelt dastehen.
 	const statusText = (s: string) => s.replace(/\s*\((healthy|unhealthy|starting|health: starting)\)/, '');
 
-	const fmtWhen = (iso: string) =>
-		new Date(iso).toLocaleString(page.data.locale ?? 'en', { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+	// Podman würfelt pro Lauf bis zu 15 Min. Versatz — angezeigt wird das Fenster
+	// („Sa., 00:00–00:15"), nicht die gewürfelte Minute.
+	function fmtWhen(iso: string, delaySec = 0): string {
+		const locale = page.data.locale ?? 'en';
+		const start = new Date(iso);
+		const label = start.toLocaleString(locale, { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+		if (delaySec < 60) return label;
+		const end = new Date(start.getTime() + delaySec * 1000);
+		return `${label}–${end.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })}`;
+	}
 
 	// ── Quadlet-Dateien ───────────────────────────────────────────────────
 	// Eine Datei ist ausgewählt; der Editor hält ihren Entwurf. Nach dem
@@ -294,7 +306,7 @@
 
 <h1>
 	{data.name}
-	<small class="badge">Podman</small>
+	<small class="badge">{data.scope === 'root' ? 'Podman · root' : 'Podman'}</small>
 	<small style="color: var(--color-text-dim); font-weight: 400;">{t('stack.onServer', { server: data.server.name })}</small>
 </h1>
 <p style="display: flex; gap: var(--space-3);">
@@ -364,6 +376,7 @@
 
 <UpdatesCard
 	kind="pod"
+	actionQuery={scopeQ}
 	updates={data.updates}
 	lastUpdateCheck={data.lastUpdateCheck}
 	stopped={podStopped}
@@ -377,14 +390,14 @@
 	checkError={form && 'checkError' in form ? (form.checkError ?? null) : null}
 >
 	{#snippet automation()}
-		<form method="POST" action="?/setTimer" use:enhance style="margin-top: var(--space-3); display: flex; gap: var(--space-2); align-items: center;">
+		<form method="POST" action={`?/setTimer${scopeQ}`} use:enhance style="margin-top: var(--space-3); display: flex; gap: var(--space-2); align-items: center;">
 			<input type="hidden" name="enabled" value={data.timer?.enabled ? '0' : '1'} />
 			<span style="flex: 1;">
 				{t('pod.autoTimer')}
 				{#if data.timer?.enabled && data.timer.next_run}
-					<small style="display: block; color: var(--color-text-dim);">{t('pod.autoTimerNext', { when: fmtWhen(data.timer.next_run), server: data.server.name })}</small>
+					<small style="display: block; color: var(--color-text-dim);">{t('pod.autoTimerNext', { when: fmtWhen(data.timer.next_run, data.timer.random_delay_sec), server: timerScopeName })}</small>
 				{:else if data.timer}
-					<small style="display: block; color: var(--color-text-dim);">{t('pod.autoTimerScope', { server: data.server.name })}</small>
+					<small style="display: block; color: var(--color-text-dim);">{t('pod.autoTimerScope', { server: timerScopeName })}</small>
 				{/if}
 				{#if data.timer?.last_result && data.timer.last_result !== 'success'}
 					<small style="display: block; color: var(--color-crit);">{t('pod.autoTimerFailed')}</small>
@@ -407,7 +420,7 @@
 	{#if data.filesError}
 		<div class="alert-error" role="alert" style="margin-top: var(--space-2);">{t('pod.filesUnavailable', { msg: data.filesError })}</div>
 	{:else if !data.agentOffline}
-		<form method="POST" action="?/toggleGit" use:enhance style="margin: var(--space-2) 0; display: flex; align-items: center; gap: var(--space-2);">
+		<form method="POST" action={`?/toggleGit${scopeQ}`} use:enhance style="margin: var(--space-2) 0; display: flex; align-items: center; gap: var(--space-2);">
 			<button style="width: auto; flex-shrink: 0; white-space: nowrap; min-height: 36px; padding: var(--space-1) var(--space-3); background: transparent; color: {data.gitTracking ? 'var(--color-ok)' : 'var(--color-text-dim)'}; border: 1px solid currentColor;">
 				{data.gitTracking ? t('stack.gitOn') : t('stack.gitOff')}
 			</button>
@@ -469,13 +482,13 @@
 
 		{#if selected}
 			{#if secretLocked}
-				<form method="POST" action="?/loadFile" use:enhance={() => async ({ update }) => update({ reset: false })}>
+				<form method="POST" action={`?/loadFile${scopeQ}`} use:enhance={() => async ({ update }) => update({ reset: false })}>
 					<input type="hidden" name="fileName" value={selected} />
 					<p style="color: var(--color-text-dim);">{t('pod.secretHidden')}</p>
 					<button style="width: auto;">{t('pod.showSecret')}</button>
 				</form>
 			{:else}
-				<form method="POST" action="?/saveFile" use:enhance={() => async ({ update }) => update({ reset: false })}>
+				<form method="POST" action={`?/saveFile${scopeQ}`} use:enhance={() => async ({ update }) => update({ reset: false })}>
 					<input type="hidden" name="fileName" value={selected} />
 					<CodeEditor name="content" bind:value={editorContent} fileName={selected} rows={14} />
 					<div style="display: flex; gap: var(--space-2); margin-top: var(--space-2);">
@@ -485,7 +498,7 @@
 				{#if !isNew}
 					<form
 						method="POST"
-						action="?/deleteFile"
+						action={`?/deleteFile${scopeQ}`}
 						use:enhance={({ cancel }) => {
 							if (!confirm(t('pod.confirmDeleteFile', { file: selected ?? '' }))) cancel();
 							return async ({ update }) => update({ reset: false });
@@ -519,7 +532,7 @@
 		{:else}
 			<p style="color: var(--color-text-dim);">{t('pod.deleteHint', { name: data.name })}</p>
 			{#if form && 'deleteError' in form && form.deleteError}<div class="alert-error" role="alert">{form.deleteError}</div>{/if}
-			<form method="POST" action="?/deletePod" use:enhance>
+			<form method="POST" action={`?/deletePod${scopeQ}`} use:enhance>
 				<label for="confirmName">{t('stack.deleteConfirmLabel', { name: data.name })}</label>
 				<input id="confirmName" name="confirmName" bind:value={confirmName} autocomplete="off" placeholder={data.name} />
 				<button disabled={confirmName !== data.name} style="background: var(--color-crit);">{t('stack.deleteConfirmBtn')}</button>

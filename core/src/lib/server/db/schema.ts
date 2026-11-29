@@ -103,8 +103,9 @@ export const servers = sqliteTable('servers', {
 
 // Cache/Metadaten — Quelle bleibt das Dateisystem! Bei Konflikt gewinnt der Agent.
 // Stack = Docker-Compose-Ordner im Stacks-Pfad, Pod = Quadlet-Ordner im
-// Podman-Pfad (rootless, ab Podman 6). Beide teilen sich Tabelle und Ansicht.
-export const stackKind = ['stack', 'pod'] as const;
+// Podman-Pfad (ab Podman 6): 'pod' rootless, 'podroot' rootful. Alle teilen
+// sich Tabelle und Ansicht; der Name ist nur je Art eindeutig.
+export const stackKind = ['stack', 'pod', 'podroot'] as const;
 
 export const stacks = sqliteTable(
 	'stacks',

@@ -22,6 +22,7 @@ import { checkStackUpdates } from '#lib/server/updates/checker.ts';
 import { syncUpdateAlert } from '#lib/server/updates/notify.ts';
 import { loadHistory } from '#lib/server/updates/history.ts';
 import type { UpdateEntry } from '#lib/updates.ts';
+import type { PodScope } from '#lib/server/agents/client.ts';
 
 // Pod = Quadlet-Ordner im Podman-Pfad des Servers. Dateien bearbeiten (vom
 // Agent mit dem Quadlet-Generator geprüft), Pod löschen, Git im eigenen Repo
@@ -36,18 +37,23 @@ async function loadServer(serverId: string) {
 	return server;
 }
 
-const podWhere = (serverId: number, name: string) =>
-	and(eq(stacks.serverId, serverId), eq(stacks.name, name), eq(stacks.kind, 'pod'));
+// ?scope=root → rootful Pod (/etc/containers/systemd), sonst rootless
+const scopeOf = (url: URL): PodScope => (url.searchParams.get('scope') === 'root' ? 'root' : 'user');
+const kindOf = (scope: PodScope) => (scope === 'root' ? 'podroot' : 'pod') as 'pod' | 'podroot';
 
-async function gitFor(serverId: number, name: string, message: string) {
-	const [row] = await db.select({ gitTracking: stacks.gitTracking }).from(stacks).where(podWhere(serverId, name));
+const podWhere = (serverId: number, name: string, scope: PodScope) =>
+	and(eq(stacks.serverId, serverId), eq(stacks.name, name), eq(stacks.kind, kindOf(scope)));
+
+async function gitFor(serverId: number, name: string, scope: PodScope, message: string) {
+	const [row] = await db.select({ gitTracking: stacks.gitTracking }).from(stacks).where(podWhere(serverId, name, scope));
 	return row?.gitTracking ? { message } : undefined;
 }
 
-export const load: PageServerLoad = async ({ locals, params }) => {
+export const load: PageServerLoad = async ({ locals, params, url }) => {
+	const scope = scopeOf(url);
 	requireUser(locals);
 	const server = await loadServer(params.server);
-	const [pod] = await db.select().from(stacks).where(podWhere(server.id, params.name));
+	const [pod] = await db.select().from(stacks).where(podWhere(server.id, params.name, scope));
 	if (!pod) error(404, 'Pod nicht gefunden');
 	const token = decrypt(server.agentTokenEnc);
 
@@ -57,13 +63,13 @@ export const load: PageServerLoad = async ({ locals, params }) => {
 	let agentOffline = false;
 	let filesError: string | null = null;
 	try {
-		containers = await fetchPodPs(server.baseUrl, token, params.name);
+		containers = await fetchPodPs(server.baseUrl, token, params.name, scope);
 	} catch {
 		agentOffline = true;
 	}
 	if (!agentOffline) {
 		try {
-			const res = await fetchPodFiles(server.baseUrl, token, params.name);
+			const res = await fetchPodFiles(server.baseUrl, token, params.name, scope);
 			path = res.path;
 			// .env-Inhalte gehen nicht als Beifang an den Browser — nur auf Anforderung
 			files = res.files.map((f) => ({ name: f.name, secret: f.secret, content: f.secret ? null : f.content }));
@@ -75,7 +81,7 @@ export const load: PageServerLoad = async ({ locals, params }) => {
 
 	// Automatische Updates laufen bei Podman über den systemd-Timer des Servers
 	let timer: AutoUpdateTimer | null = null;
-	if (!agentOffline) timer = await fetchAutoUpdateTimer(server.baseUrl, token).catch(() => null);
+	if (!agentOffline) timer = await fetchAutoUpdateTimer(server.baseUrl, token, scope).catch(() => null);
 
 	let updates: UpdateEntry[] = [];
 	try {
@@ -87,6 +93,8 @@ export const load: PageServerLoad = async ({ locals, params }) => {
 	return {
 		server: { id: server.id, name: server.name, sshUrl: server.sshUrl, podmanVersion: server.podmanVersion },
 		name: params.name,
+		scope,
+		kind: kindOf(scope),
 		state: pod.state,
 		gitTracking: pod.gitTracking,
 		updates,
@@ -102,12 +110,13 @@ export const load: PageServerLoad = async ({ locals, params }) => {
 };
 
 export const actions: Actions = {
-	checkUpdates: async ({ locals, params }) => {
+	checkUpdates: async ({ locals, params, url }) => {
 		requireUser(locals);
 		const t = translator(locals.locale);
 		const server = await loadServer(params.server);
+		const scope = scopeOf(url);
 		try {
-			const entries = await checkStackUpdates(server, params.name, 'pod');
+			const entries = await checkStackUpdates(server, params.name, kindOf(scope));
 			// Der Mensch sieht das Ergebnis gerade selbst — nur aufräumen, nicht pushen
 			await syncUpdateAlert(server.id, params.name, entries, 'manual', false).catch(() => {});
 			return { checked: true };
@@ -116,23 +125,25 @@ export const actions: Actions = {
 		}
 	},
 
-	setTimer: async ({ locals, params, request }) => {
+	setTimer: async ({ locals, params, request, url }) => {
 		requireUser(locals);
 		const t = translator(locals.locale);
 		const server = await loadServer(params.server);
+		const scope = scopeOf(url);
 		const enabled = (await request.formData()).get('enabled') === '1';
 		try {
-			await setAutoUpdateTimer(server.baseUrl, decrypt(server.agentTokenEnc), enabled);
+			await setAutoUpdateTimer(server.baseUrl, decrypt(server.agentTokenEnc), enabled, scope);
 			return { timerSaved: true };
 		} catch (e) {
 			return fail(502, { checkError: e instanceof AgentError ? e.message : t('stack.unknownError') });
 		}
 	},
 
-	saveFile: async ({ locals, params, request }) => {
+	saveFile: async ({ locals, params, request, url }) => {
 		const user = requireUser(locals);
 		const t = translator(locals.locale);
 		const server = await loadServer(params.server);
+		const scope = scopeOf(url);
 		const form = await request.formData();
 		const fileName = String(form.get('fileName') ?? '').trim();
 		// Zeilenenden vereinheitlichen: Textareas schicken CRLF
@@ -148,7 +159,8 @@ export const actions: Actions = {
 				fileName,
 				content,
 				// .env ist ohnehin gitignored — kein leerer Commit-Versuch
-				isEnv ? undefined : await gitFor(server.id, params.name, `${params.name}/${fileName} geändert via Dockposer (${user.username})`)
+				isEnv ? undefined : await gitFor(server.id, params.name, scope, `${params.name}/${fileName} geändert via Dockposer (${user.username})`),
+				scope
 			);
 			return {
 				saved: true,
@@ -167,13 +179,14 @@ export const actions: Actions = {
 		}
 	},
 
-	loadFile: async ({ locals, params, request }) => {
+	loadFile: async ({ locals, params, request, url }) => {
 		requireUser(locals);
 		const t = translator(locals.locale);
 		const server = await loadServer(params.server);
+		const scope = scopeOf(url);
 		const fileName = String((await request.formData()).get('fileName') ?? '');
 		try {
-			const res = await fetchPodFiles(server.baseUrl, decrypt(server.agentTokenEnc), params.name);
+			const res = await fetchPodFiles(server.baseUrl, decrypt(server.agentTokenEnc), params.name, scope);
 			const f = res.files.find((x) => x.name === fileName);
 			if (!f) return fail(404, { fileName, saveError: t('pod.fileGone') });
 			return { fileName, secretLoaded: true, content: f.content };
@@ -182,10 +195,11 @@ export const actions: Actions = {
 		}
 	},
 
-	deleteFile: async ({ locals, params, request }) => {
+	deleteFile: async ({ locals, params, request, url }) => {
 		const user = requireUser(locals);
 		const t = translator(locals.locale);
 		const server = await loadServer(params.server);
+		const scope = scopeOf(url);
 		const fileName = String((await request.formData()).get('fileName') ?? '');
 		if (!FILE_RE.test(fileName)) return fail(400, { fileName, saveError: t('pod.invalidFileName') });
 		try {
@@ -196,7 +210,8 @@ export const actions: Actions = {
 				fileName,
 				fileName.endsWith('.env')
 					? undefined
-					: await gitFor(server.id, params.name, `${params.name}/${fileName} gelöscht via Dockposer (${user.username})`)
+					: await gitFor(server.id, params.name, scope, `${params.name}/${fileName} gelöscht via Dockposer (${user.username})`),
+				scope
 			);
 			return {
 				fileDeleted: fileName,
@@ -209,10 +224,11 @@ export const actions: Actions = {
 		}
 	},
 
-	deletePod: async ({ locals, params, request }) => {
+	deletePod: async ({ locals, params, request, url }) => {
 		const user = requireUser(locals);
 		const t = translator(locals.locale);
 		const server = await loadServer(params.server);
+		const scope = scopeOf(url);
 		const confirmName = String((await request.formData()).get('confirmName') ?? '').trim();
 		if (confirmName !== params.name) return fail(400, { deleteError: t('stack.deleteNameMismatch') });
 		try {
@@ -221,20 +237,22 @@ export const actions: Actions = {
 				server.baseUrl,
 				decrypt(server.agentTokenEnc),
 				params.name,
-				await gitFor(server.id, params.name, `Pod ${params.name} gelöscht via Dockposer (${user.username})`)
+				await gitFor(server.id, params.name, scope, `Pod ${params.name} gelöscht via Dockposer (${user.username})`),
+				scope
 			);
 		} catch (e) {
 			return fail(502, { deleteError: e instanceof AgentError ? e.message : t('stack.deleteFailed') });
 		}
-		await db.delete(stacks).where(podWhere(server.id, params.name));
+		await db.delete(stacks).where(podWhere(server.id, params.name, scope));
 		redirect(303, '/');
 	},
 
-	toggleGit: async ({ locals, params }) => {
+	toggleGit: async ({ locals, params, url }) => {
 		requireUser(locals);
 		const server = await loadServer(params.server);
-		const [row] = await db.select({ gitTracking: stacks.gitTracking }).from(stacks).where(podWhere(server.id, params.name));
-		await db.update(stacks).set({ gitTracking: !row?.gitTracking }).where(podWhere(server.id, params.name));
+		const scope = scopeOf(url);
+		const [row] = await db.select({ gitTracking: stacks.gitTracking }).from(stacks).where(podWhere(server.id, params.name, scope));
+		await db.update(stacks).set({ gitTracking: !row?.gitTracking }).where(podWhere(server.id, params.name, scope));
 		return { gitToggled: true };
 	}
 };

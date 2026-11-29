@@ -158,7 +158,21 @@ Ist der Stacks-Ordner schon ein Repo, lässt Dockposer es unangetastet: Die Einr
 
 ### Zweites Repo für Pods
 
-Mit `--pods` gibt es pro Server ein **eigenes** Repo im Quadlet-Pfad (`~/.config/containers/systemd`), getrennt vom Stacks-Repo — beide lassen sich unabhängig einrichten und an verschiedene Remotes pushen. Einrichten ebenfalls unter *Einstellungen → Git-Backend* (Eintrag „Pods"), aktivieren pro Pod auf der Pod-Seite. Die `.gitignore` folgt derselben Tiefenregel und hält `*.env` draußen. Das Remote des Pod-Repos speichert Dockposer nicht in seiner Datenbank; es steht nur in `.git/config` auf dem Server.
+Mit `--pods` gibt es pro Server ein **eigenes** Repo im Quadlet-Pfad (`~/.config/containers/systemd`, bei rootful zusätzlich eins in `/etc/containers/systemd`), getrennt vom Stacks-Repo — beide lassen sich unabhängig einrichten und an verschiedene Remotes pushen. Einrichten ebenfalls unter *Einstellungen → Git-Backend* (Eintrag „Pods"), aktivieren pro Pod auf der Pod-Seite. Die `.gitignore` folgt derselben Tiefenregel und hält `*.env` draußen. Das Remote des Pod-Repos speichert Dockposer nicht in seiner Datenbank; es steht nur in `.git/config` auf dem Server.
+
+## Rootless und rootful Pods
+
+Podman kennt zwei getrennte Welten: **rootless** Pods eines Benutzers (`~/.config/containers/systemd`, `systemctl --user`) und **rootful** Pods (`/etc/containers/systemd`, System-systemd). Jede hat eigene Container, Images, Volumes und einen eigenen `podman-auto-update.timer`.
+
+| Installer | Agent läuft als | Bereiche |
+|---|---|---|
+| `--pods --user samsy` | samsy | rootless |
+| `--pods-rootful` | root | rootful |
+| `--pods --pods-rootful --user samsy` | root | rootless (samsy) und rootful |
+
+Für rootful muss der Agent als root laufen. Die rootless Pods des `--user` bedient er dann, indem er für jeden Befehl in diesen Benutzer wechselt (mit dessen `XDG_RUNTIME_DIR` und systemd-Sitzung). Dateien, die er dort anlegt, gehören dem Benutzer.
+
+In Dockposer stehen beide auf derselben Server-Karte; rootful Pods tragen den Badge „Podman · root". Beim Anlegen fragt Dockposer, welcher Bereich. Git gibt es pro Bereich als eigenes Repo (Einstellungen → Git-Backend: „Pods" und „Pods · root"), ebenso den Timer für automatische Updates.
 
 ## Pods bearbeiten
 

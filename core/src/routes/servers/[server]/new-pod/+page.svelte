@@ -60,6 +60,12 @@ WantedBy=default.target
 	$effect(() => {
 		for (const d of drafts) if (!d.touched) d.content = d.text(n);
 	});
+
+	// Rootless (Benutzer) oder rootful (root) — nur zur Wahl, wenn der Agent beides bedient
+	let scope = $state<'user' | 'root'>(form?.scope === 'root' ? 'root' : 'user');
+	$effect(() => {
+		if (!data.scopes.some((s) => s.name === scope) && data.scopes[0]) scope = data.scopes[0].name;
+	});
 </script>
 
 <h1>{t('newpod.title')} <small style="color: var(--color-text-dim); font-weight: 400;">{t('stack.onServer', { server: data.server.name })}</small></h1>
@@ -73,12 +79,28 @@ WantedBy=default.target
 	<label for="name">{t('newpod.nameLabel')}</label>
 	<input id="name" name="name" placeholder={t('newpod.namePlaceholder')} required autocomplete="off" bind:value={name} />
 
+	{#if data.scopes.length > 1}
+		<fieldset style="border: none; padding: 0; margin: 0 0 var(--space-3); display: flex; gap: var(--space-3); flex-wrap: wrap;">
+			{#each data.scopes as sc (sc.name)}
+				<label style="display: flex; gap: var(--space-2); align-items: flex-start; font-weight: 400; flex: 1; min-width: 14rem; margin: 0;">
+					<input type="radio" name="scope" value={sc.name} bind:group={scope} style="width: auto; margin-top: 0.3em;" />
+					<span>
+						{sc.name === 'root' ? t('newpod.scopeRoot') : t('newpod.scopeUser')}
+						<small style="display: block; color: var(--color-text-dim);">{sc.name === 'root' ? '/etc/containers/systemd' : t('newpod.scopeUserHint', { user: sc.user || '—' })}</small>
+					</span>
+				</label>
+			{/each}
+		</fieldset>
+	{:else}
+		<input type="hidden" name="scope" value={scope} />
+	{/if}
+
 	<fieldset style="border: none; padding: 0; margin: 0 0 var(--space-3); display: flex; gap: var(--space-3); flex-wrap: wrap;">
-		<label style="display: flex; gap: var(--space-2); align-items: flex-start; font-weight: 400; flex: 1; min-width: 14rem;">
+		<label style="display: flex; gap: var(--space-2); align-items: flex-start; font-weight: 400; flex: 1; min-width: 14rem; margin: 0;">
 			<input type="radio" name="kindChoice" value="pod" checked={kind === 'pod'} onchange={() => { kind = 'pod'; reset('pod'); }} style="width: auto; margin-top: 0.3em;" />
 			<span>{t('newpod.kindPod')}<small style="display: block; color: var(--color-text-dim);">{t('newpod.kindPodHint')}</small></span>
 		</label>
-		<label style="display: flex; gap: var(--space-2); align-items: flex-start; font-weight: 400; flex: 1; min-width: 14rem;">
+		<label style="display: flex; gap: var(--space-2); align-items: flex-start; font-weight: 400; flex: 1; min-width: 14rem; margin: 0;">
 			<input type="radio" name="kindChoice" value="single" checked={kind === 'single'} onchange={() => { kind = 'single'; reset('single'); }} style="width: auto; margin-top: 0.3em;" />
 			<span>{t('newpod.kindSingle')}<small style="display: block; color: var(--color-text-dim);">{t('newpod.kindSingleHint')}</small></span>
 		</label>
@@ -98,7 +120,7 @@ WantedBy=default.target
 		</div>
 	{/each}
 
-	{#if data.gitReady}
+	{#if data.gitReady[scope]}
 		<label style="display: flex; gap: var(--space-2); align-items: center; font-weight: 400;">
 			<input type="checkbox" name="git" checked style="width: auto;" />
 			{t('newpod.git')}

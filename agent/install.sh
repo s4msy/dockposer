@@ -13,9 +13,12 @@
 # die bestehende Config (Token, Listen-Adresse, Stacks-Pfad, editierbare
 # Dateien) bleibt erhalten, sofern der Wert nicht erneut übergeben wird.
 #
-# Pods (Podman/Quadlet, rootless, ab Podman 6.0):
-#   --pods                Pods im Standardpfad ~/.config/containers/systemd
-#   --pods-path PFAD      abweichender Quadlet-Pfad
+# Pods (Podman/Quadlet, ab Podman 6.0):
+#   --pods                rootless Pods des --user in ~/.config/containers/systemd
+#   --pods-path PFAD      abweichender rootless Quadlet-Pfad
+#   --pods-rootful        zusätzlich rootful Pods in /etc/containers/systemd —
+#                         der Agent läuft dann als root und wechselt für die
+#                         rootless Pods in den --user
 #   --no-docker           reiner Podman-Host: kein Stacks-Ordner, kein Docker
 #
 # Ohne Netzzugriff auf das Repo (Forge hinter Login/SSO): aus einem lokalen
@@ -32,6 +35,8 @@ EDITABLE="${DOCKPOSER_EDITABLE_FILES:-}"
 RUN_USER="${DOCKPOSER_USER:-}"
 PODS=0
 PODS_PATH="${DOCKPOSER_PODS:-}"
+ROOTFUL=0
+ROOTFUL_PATH="/etc/containers/systemd"
 NO_DOCKER=0
 FROM_SOURCE=0
 SRC_DIR=""
@@ -58,6 +63,7 @@ while [ $# -gt 0 ]; do
 		--user)   RUN_USER="$2"; shift 2 ;;
 		--pods)   PODS=1; shift ;;
 		--pods-path) PODS=1; PODS_PATH="$2"; shift 2 ;;
+		--pods-rootful) ROOTFUL=1; shift ;;
 		--no-docker) NO_DOCKER=1; shift ;;
 		*) die "Unbekanntes Argument: $1" ;;
 	esac
@@ -72,17 +78,20 @@ if [ -f "$ENV_FILE" ]; then
 		PODS_PATH="$(grep '^DOCKPOSER_PODS=' "$ENV_FILE" | cut -d= -f2- || true)"
 	fi
 	[ -n "$PODS_PATH" ] && PODS=1
-	if [ "$PODS" = "1" ] && ! grep -q '^DOCKPOSER_STACKS=.' "$ENV_FILE"; then
+	if grep -q '^DOCKPOSER_PODS_ROOT=.' "$ENV_FILE"; then
+		ROOTFUL=1
+	fi
+	if { [ "$PODS" = "1" ] || [ "$ROOTFUL" = "1" ]; } && ! grep -q '^DOCKPOSER_STACKS=.' "$ENV_FILE"; then
 		NO_DOCKER=1
 	fi
 fi
-[ "$NO_DOCKER" = "1" ] && [ "$PODS" != "1" ] && die "--no-docker ohne --pods ergibt einen Agent ohne Aufgabe."
+[ "$NO_DOCKER" = "1" ] && [ "$PODS" != "1" ] && [ "$ROOTFUL" != "1" ] && die "--no-docker ohne --pods/--pods-rootful ergibt einen Agent ohne Aufgabe."
 
 if [ "$NO_DOCKER" != "1" ]; then
 	command -v docker >/dev/null || die "Docker ist nicht installiert (für einen reinen Podman-Host: --pods --no-docker)."
 	docker compose version >/dev/null 2>&1 || die "Docker-Compose-Plugin fehlt (docker compose version schlägt fehl)."
 fi
-if [ "$PODS" = "1" ]; then
+if [ "$PODS" = "1" ] || [ "$ROOTFUL" = "1" ]; then
 	command -v podman >/dev/null || die "Podman ist nicht installiert."
 	podman_version="$(podman version --format '{{.Client.Version}}' 2>/dev/null || true)"
 	case "$podman_version" in
@@ -172,6 +181,10 @@ if [ "$PODS" = "1" ]; then
 	loginctl enable-linger "$RUN_USER"
 	say "→ Linger für $RUN_USER aktiviert, Pods unter $PODS_PATH."
 fi
+if [ "$ROOTFUL" = "1" ]; then
+	mkdir -p "$ROOTFUL_PATH"
+	say "→ Rootful Pods unter $ROOTFUL_PATH — der Agent läuft als root."
+fi
 
 if [ "$NO_DOCKER" != "1" ] && ! id -nG "$RUN_USER" | tr ' ' '\n' | grep -qx docker; then
 	warn "$RUN_USER ist nicht in der docker-Gruppe."
@@ -241,6 +254,11 @@ umask 077
 	echo "DOCKPOSER_TOKEN=$TOKEN"
 	[ -n "$STACKS" ] && echo "DOCKPOSER_STACKS=$STACKS"
 	[ "$PODS" = "1" ] && echo "DOCKPOSER_PODS=$PODS_PATH"
+	if [ "$ROOTFUL" = "1" ]; then
+		echo "DOCKPOSER_PODS_ROOT=$ROOTFUL_PATH"
+		# Agent als root: für die rootless Pods in diesen Benutzer wechseln
+		[ "$PODS" = "1" ] && echo "DOCKPOSER_PODS_USER=$RUN_USER"
+	fi
 	echo "DOCKPOSER_LISTEN=$LISTEN"
 	echo "DOCKPOSER_EDITABLE_FILES=$EDITABLE"
 } > "$ENV_FILE"
@@ -251,7 +269,23 @@ say "→ $ENV_FILE geschrieben (chmod 600)."
 # Härtung je nach Aufgabe. Rootless Podman braucht newuidmap/newgidmap — die
 # arbeiten mit Sonderrechten, die NoNewPrivileges unterbindet. Außerdem
 # schreibt Podman unter ~/.local/share/containers und /run/user/<uid>.
-if [ "$PODS" = "1" ]; then
+SERVICE_USER="$RUN_USER"
+if [ "$ROOTFUL" = "1" ]; then
+	# Rootful Podman braucht root. Für rootless Pods wechselt der Agent pro
+	# Befehl selbst in den Benutzer (inkl. XDG_RUNTIME_DIR/DBUS).
+	SERVICE_USER="root"
+	HARDENING="# Pods (rootful + rootless): ohne NoNewPrivileges (newuidmap), /etc nur
+# im Quadlet-Pfad beschreibbar.
+ProtectSystem=full
+ReadWritePaths=$ROOTFUL_PATH
+PrivateTmp=true"
+	USER_SESSION=""
+	USER_DEPS=""
+	if [ "$PODS" = "1" ]; then
+		USER_DEPS="After=user@$run_uid.service
+Wants=user@$run_uid.service"
+	fi
+elif [ "$PODS" = "1" ]; then
 	HARDENING="# Pods (rootless Podman): newuidmap braucht Sonderrechte, deshalb ohne
 # NoNewPrivileges. ProtectSystem=full hält /usr, /boot und /etc schreibgeschützt.
 ProtectSystem=full
@@ -282,7 +316,7 @@ $USER_DEPS
 
 [Service]
 Type=simple
-User=$RUN_USER
+User=$SERVICE_USER
 EnvironmentFile=$ENV_FILE
 $USER_SESSION
 ExecStart=$BIN_PATH

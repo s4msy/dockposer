@@ -19,7 +19,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -76,7 +75,23 @@ type podValidation struct {
 
 // Fedora und Debian legen den Generator an dieselbe Stelle; der Fallback ruft
 // Quadlet direkt auf.
-func quadletGenerator() (string, []string) {
+func quadletGenerator(sc *podScope) (string, []string) {
+	if sc != nil && sc.Name == "root" {
+		for _, p := range []string{
+			"/usr/lib/systemd/system-generators/podman-system-generator",
+			"/usr/local/lib/systemd/system-generators/podman-system-generator",
+		} {
+			if _, err := os.Stat(p); err == nil {
+				return p, []string{"--dryrun"}
+			}
+		}
+		for _, p := range []string{"/usr/libexec/podman/quadlet", "/usr/lib/podman/quadlet"} {
+			if _, err := os.Stat(p); err == nil {
+				return p, []string{"-dryrun"}
+			}
+		}
+		return "", nil
+	}
 	for _, p := range []string{
 		"/usr/lib/systemd/user-generators/podman-user-generator",
 		"/usr/local/lib/systemd/user-generators/podman-user-generator",
@@ -97,9 +112,9 @@ var generatorPrefix = regexp.MustCompile(`^quadlet-generator\[\d+\]:\s*`)
 
 // validatePod prüft einen Pod-Ordner in seiner künftigen Form (files) im
 // Zusammenhang aller anderen Pods. err nur bei technischem Fehlschlag.
-func validatePod(ctx context.Context, name string, files map[string][]byte) (podValidation, error) {
+func validatePod(ctx context.Context, sc *podScope, name string, files map[string][]byte) (podValidation, error) {
 	var res podValidation
-	gen, args := quadletGenerator()
+	gen, args := quadletGenerator(sc)
 	if gen == "" {
 		return res, fmt.Errorf("Quadlet-Generator nicht gefunden — ist Podman vollständig installiert?")
 	}
@@ -108,12 +123,14 @@ func validatePod(ctx context.Context, name string, files map[string][]byte) (pod
 		return res, err
 	}
 	defer os.RemoveAll(tmp)
+	// Der Generator läuft als Pod-Benutzer (wegen %h usw.) — er muss lesen dürfen
+	os.Chmod(tmp, 0o755)
 
 	// Alle anderen Quadlet-Dateien mitnehmen (Unterordner und lose Dateien im
 	// Pods-Pfad), damit Verweise zwischen Pods aufgelöst werden.
-	entries, _ := os.ReadDir(podsDir)
+	entries, _ := os.ReadDir(sc.Dir)
 	for _, e := range entries {
-		src := filepath.Join(podsDir, e.Name())
+		src := filepath.Join(sc.Dir, e.Name())
 		if !e.IsDir() {
 			if isQuadletUnitFile(e.Name()) {
 				copyFile(src, filepath.Join(tmp, e.Name()))
@@ -143,8 +160,11 @@ func validatePod(ctx context.Context, name string, files map[string][]byte) (pod
 
 	cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(cctx, gen, args...)
-	cmd.Env = append(os.Environ(), "QUADLET_UNIT_DIRS="+tmp)
+	cmd := sc.cmd(cctx, gen, args...)
+	if cmd.Env == nil {
+		cmd.Env = os.Environ()
+	}
+	cmd.Env = append(cmd.Env, "QUADLET_UNIT_DIRS="+tmp)
 	cmd.Stdout = io.Discard
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
@@ -195,12 +215,12 @@ func validatePod(ctx context.Context, name string, files map[string][]byte) (pod
 // werden nur Fehler, die die Änderung NEU einführt. Schon vorhandene Fehler
 // (etwa per SSH eingebaut, oder zwei kaputte Dateien) dürfen Schritt für
 // Schritt repariert werden — sie kommen als Hinweis zurück.
-func validatePodChange(ctx context.Context, name string, before, after map[string][]byte) (podValidation, error) {
-	next, err := validatePod(ctx, name, after)
+func validatePodChange(ctx context.Context, sc *podScope, name string, before, after map[string][]byte) (podValidation, error) {
+	next, err := validatePod(ctx, sc, name, after)
 	if err != nil || len(next.Errors) == 0 || len(before) == 0 {
 		return next, err
 	}
-	prev, err := validatePod(ctx, name, before)
+	prev, err := validatePod(ctx, sc, name, before)
 	if err != nil {
 		return next, nil
 	}
@@ -228,9 +248,9 @@ func copyFile(src, dst string) {
 
 // Dienstnamen dürfen über alle Pods hinweg nur einmal vorkommen — sonst gewinnt
 // bei systemd stillschweigend eine Datei, und die andere ist wirkungslos.
-func duplicateUnits(name string, files map[string][]byte) []string {
+func duplicateUnits(sc *podScope, name string, files map[string][]byte) []string {
 	taken := map[string]string{}
-	for _, p := range listPods() {
+	for _, p := range listPods(sc) {
 		if p.Name == name {
 			continue
 		}
@@ -250,7 +270,7 @@ func duplicateUnits(name string, files map[string][]byte) []string {
 	clashed := map[string]bool{}
 	// Quadlet liest jeden Dateinamen nur einmal (der erste Fund gewinnt) —
 	// gleichnamige Dateien in zwei Pods würden sich gegenseitig verdecken.
-	for _, p := range listPods() {
+	for _, p := range listPods(sc) {
 		if p.Name == name {
 			continue
 		}
@@ -278,8 +298,8 @@ func duplicateUnits(name string, files map[string][]byte) []string {
 }
 
 // Eine Änderung pro Pod zur selben Zeit — und keine während Start/Stop.
-func tryLockPod(w http.ResponseWriter, name string) (func(), bool) {
-	mu, _ := podLocks.LoadOrStore(name, &sync.Mutex{})
+func tryLockPod(w http.ResponseWriter, sc *podScope, name string) (func(), bool) {
+	mu, _ := podLocks.LoadOrStore(sc.Name+"/"+name, &sync.Mutex{})
 	lock := mu.(*sync.Mutex)
 	if !lock.TryLock() {
 		httpErr(w, 409, "Auf diesem Pod läuft gerade eine Aktion — kurz warten")
@@ -291,7 +311,7 @@ func tryLockPod(w http.ResponseWriter, name string) (func(), bool) {
 // ── Schreiben ─────────────────────────────────────────────────────────────
 
 // Atomar schreiben und Modus/Eigentümer einer bestehenden Datei übernehmen.
-func writeAtomic(path string, content []byte, defaultPerm os.FileMode) error {
+func writeAtomic(sc *podScope, path string, content []byte, defaultPerm os.FileMode) error {
 	perm := defaultPerm
 	uid, gid := -1, -1
 	if st, err := os.Stat(path); err == nil {
@@ -307,19 +327,21 @@ func writeAtomic(path string, content []byte, defaultPerm os.FileMode) error {
 	os.Chmod(tmp, perm)
 	if uid >= 0 {
 		os.Chown(tmp, uid, gid)
+	} else {
+		sc.own(tmp) // neue Datei: dem Pod-Benutzer, nicht root
 	}
 	return os.Rename(tmp, path)
 }
 
-func daemonReload(ctx context.Context) string {
-	if out, err := run(ctx, "", 30*time.Second, "systemctl", "--user", "daemon-reload"); err != nil {
-		return "systemctl --user daemon-reload fehlgeschlagen: " + firstLine(out)
+func daemonReload(ctx context.Context, sc *podScope) string {
+	if out, err := sc.run(ctx, "", 30*time.Second, "systemctl", sc.systemctl("daemon-reload")...); err != nil {
+		return sc.systemctlCmd() + " daemon-reload fehlgeschlagen: " + firstLine(out)
 	}
 	return ""
 }
 
 func podRunning(ctx context.Context, def podDef) bool {
-	all, err := podmanPs(ctx)
+	all, err := podmanPs(ctx, def.Scope)
 	if err != nil {
 		return false
 	}
@@ -332,15 +354,15 @@ func podRunning(ctx context.Context, def podDef) bool {
 }
 
 // Gemeinsamer Abschluss nach jeder Änderung: reload, Git, Antwort.
-func finishPodChange(w http.ResponseWriter, r *http.Request, name string, val podValidation, defaultMsg string, extra map[string]any) {
+func finishPodChange(w http.ResponseWriter, r *http.Request, sc *podScope, name string, val podValidation, defaultMsg string, extra map[string]any) {
 	resp := map[string]any{"warnings": val.Warnings}
 	for k, v := range extra {
 		resp[k] = v
 	}
-	if msg := daemonReload(r.Context()); msg != "" {
+	if msg := daemonReload(r.Context(), sc); msg != "" {
 		resp["reload_error"] = msg
 	}
-	if def, ok := readPod(name); ok {
+	if def, ok := readPod(sc, name); ok {
 		resp["hash"] = hashPodFiles(def)
 		resp["restart_needed"] = podRunning(r.Context(), def)
 	}
@@ -349,7 +371,7 @@ func finishPodChange(w http.ResponseWriter, r *http.Request, name string, val po
 		if msg == "" {
 			msg = defaultMsg
 		}
-		committed, gitErr := gitCommitIn(r.Context(), podsDir, name, msg)
+		committed, gitErr := gitCommitIn(r.Context(), sc.Dir, name, msg)
 		resp["committed"] = committed
 		if gitErr != nil {
 			resp["git_error"] = gitErr.Error()
@@ -389,7 +411,7 @@ func handlePodFilePut(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	unlock, ok := tryLockPod(w, def.Name)
+	unlock, ok := tryLockPod(w, def.Scope, def.Name)
 	if !ok {
 		return
 	}
@@ -407,23 +429,23 @@ func handlePodFilePut(w http.ResponseWriter, r *http.Request) {
 	before := currentPodFiles(def)
 	files := currentPodFiles(def)
 	files[file] = body
-	val, err := validatePodChange(r.Context(), def.Name, before, files)
+	val, err := validatePodChange(r.Context(), def.Scope, def.Name, before, files)
 	if err != nil {
 		httpErr(w, 500, err.Error())
 		return
 	}
-	if rejectInvalid(w, val, duplicateUnits(def.Name, files)) {
+	if rejectInvalid(w, val, duplicateUnits(def.Scope, def.Name, files)) {
 		return
 	}
 	perm := os.FileMode(0o644)
 	if filepath.Ext(file) == ".env" {
 		perm = 0o600
 	}
-	if err := writeAtomic(filepath.Join(def.Dir, file), body, perm); err != nil {
+	if err := writeAtomic(def.Scope, filepath.Join(def.Dir, file), body, perm); err != nil {
 		httpErr(w, 500, "nicht schreibbar: "+err.Error())
 		return
 	}
-	finishPodChange(w, r, def.Name, val, fmt.Sprintf("%s/%s über Dockposer geändert", def.Name, file), nil)
+	finishPodChange(w, r, def.Scope, def.Name, val, fmt.Sprintf("%s/%s über Dockposer geändert", def.Name, file), nil)
 }
 
 // DELETE /v1/pods/{name}/files/{file}
@@ -432,7 +454,7 @@ func handlePodFileDelete(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	unlock, ok := tryLockPod(w, def.Name)
+	unlock, ok := tryLockPod(w, def.Scope, def.Name)
 	if !ok {
 		return
 	}
@@ -458,7 +480,7 @@ func handlePodFileDelete(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, 409, "Das ist die letzte .pod/.container-Datei — dafür den ganzen Pod löschen")
 		return
 	}
-	val, err := validatePodChange(r.Context(), def.Name, currentPodFiles(def), files)
+	val, err := validatePodChange(r.Context(), def.Scope, def.Name, currentPodFiles(def), files)
 	if err != nil {
 		httpErr(w, 500, err.Error())
 		return
@@ -470,13 +492,13 @@ func handlePodFileDelete(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, 500, "nicht löschbar: "+err.Error())
 		return
 	}
-	finishPodChange(w, r, def.Name, val, fmt.Sprintf("%s/%s über Dockposer gelöscht", def.Name, file), nil)
+	finishPodChange(w, r, def.Scope, def.Name, val, fmt.Sprintf("%s/%s über Dockposer gelöscht", def.Name, file), nil)
 }
 
 // POST /v1/pods — {"name": "...", "files": {"x.container": "...", ...}}
 func handlePodCreate(w http.ResponseWriter, r *http.Request) {
-	if !podsEnabled {
-		httpErr(w, 404, "Pods sind auf diesem Server nicht aktiv")
+	sc := scopeOrFail(w, r)
+	if sc == nil {
 		return
 	}
 	var req struct {
@@ -491,12 +513,12 @@ func handlePodCreate(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, 400, "ungültiger Name — erlaubt sind Buchstaben, Ziffern, . _ -")
 		return
 	}
-	unlock, ok := tryLockPod(w, req.Name)
+	unlock, ok := tryLockPod(w, sc, req.Name)
 	if !ok {
 		return
 	}
 	defer unlock()
-	dir := filepath.Join(podsDir, req.Name)
+	dir := filepath.Join(sc.Dir, req.Name)
 	if _, err := os.Stat(dir); err == nil {
 		httpErr(w, 409, "Es gibt schon einen Ordner „"+req.Name+"\" im Pods-Pfad")
 		return
@@ -521,30 +543,31 @@ func handlePodCreate(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, 400, "Ein Pod braucht mindestens eine .pod- oder .container-Datei")
 		return
 	}
-	val, err := validatePod(r.Context(), req.Name, files)
+	val, err := validatePod(r.Context(), sc, req.Name, files)
 	if err != nil {
 		httpErr(w, 500, err.Error())
 		return
 	}
-	if rejectInvalid(w, val, duplicateUnits(req.Name, files)) {
+	if rejectInvalid(w, val, duplicateUnits(sc, req.Name, files)) {
 		return
 	}
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		httpErr(w, 500, "Ordner nicht anlegbar: "+err.Error())
 		return
 	}
+	sc.own(dir)
 	for f, c := range files {
 		perm := os.FileMode(0o644)
 		if filepath.Ext(f) == ".env" {
 			perm = 0o600
 		}
-		if err := writeAtomic(filepath.Join(dir, f), c, perm); err != nil {
+		if err := writeAtomic(sc, filepath.Join(dir, f), c, perm); err != nil {
 			os.RemoveAll(dir)
 			httpErr(w, 500, "nicht schreibbar: "+err.Error())
 			return
 		}
 	}
-	finishPodChange(w, r, req.Name, val, fmt.Sprintf("Pod %s über Dockposer angelegt", req.Name),
+	finishPodChange(w, r, sc, req.Name, val, fmt.Sprintf("Pod %s über Dockposer angelegt", req.Name),
 		map[string]any{"created": true, "name": req.Name})
 }
 
@@ -555,7 +578,7 @@ func handlePodDelete(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	unlock, ok := tryLockPod(w, def.Name)
+	unlock, ok := tryLockPod(w, def.Scope, def.Name)
 	if !ok {
 		return
 	}
@@ -565,7 +588,8 @@ func handlePodDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	abs, err := filepath.Abs(def.Dir)
-	if err != nil || !strings.HasPrefix(abs+string(filepath.Separator), podsDir+string(filepath.Separator)) || abs == podsDir {
+	base := def.Scope.Dir
+	if err != nil || !strings.HasPrefix(abs+string(filepath.Separator), base+string(filepath.Separator)) || abs == base {
 		httpErr(w, 400, "ungültiger Pfad")
 		return
 	}
@@ -575,6 +599,6 @@ func handlePodDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	// Gestoppte Container des Pods räumt systemd beim Reload nicht weg; die
 	// erzeugten Units verschwinden aber, damit nichts mehr startet.
-	finishPodChange(w, r, def.Name, podValidation{}, fmt.Sprintf("Pod %s über Dockposer gelöscht", def.Name),
+	finishPodChange(w, r, def.Scope, def.Name, podValidation{}, fmt.Sprintf("Pod %s über Dockposer gelöscht", def.Name),
 		map[string]any{"deleted": true, "name": def.Name})
 }

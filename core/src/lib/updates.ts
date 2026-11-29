@@ -57,4 +57,9 @@ export interface HistoryRun {
 	finishedAt: Date | null;
 }
 
-export type StackKind = 'stack' | 'pod';
+/** 'pod' = rootless Podman, 'podroot' = rootful Podman (/etc/containers/systemd) */
+export type StackKind = 'stack' | 'pod' | 'podroot';
+
+export const isPodKind = (kind: string): kind is 'pod' | 'podroot' => kind === 'pod' || kind === 'podroot';
+/** Bereich des Agents zu einer Pod-Art */
+export const podScopeOf = (kind: string): 'user' | 'root' => (kind === 'podroot' ? 'root' : 'user');

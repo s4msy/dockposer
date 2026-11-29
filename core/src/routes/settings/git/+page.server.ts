@@ -21,7 +21,8 @@ export const load: PageServerLoad = async ({ locals }) => {
 	const jobs = list.flatMap((server) => {
 		const scopes: GitScope[] = [];
 		if (server.dockerEnabled) scopes.push('stacks');
-		if (server.podsEnabled) scopes.push('pods');
+		// Pod-Repos: rootless und rootful getrennt; welche es gibt, sagt der Agent
+		if (server.podsEnabled) scopes.push('pods', 'pods-root');
 		return scopes.map(async (scope) => {
 			let status: AgentGitStatus | null = null;
 			let error: string | null = null;
@@ -29,6 +30,11 @@ export const load: PageServerLoad = async ({ locals }) => {
 				status = await fetchGitStatus(server.baseUrl, decrypt(server.agentTokenEnc), scope);
 				if (status.remote) status.remote = maskRemote(status.remote);
 			} catch (e) {
+				// Bereich auf diesem Server nicht aktiv (z. B. nur rootless) → kein Eintrag
+				if (scope !== 'stacks' && e instanceof AgentError && e.status === 404 && /nicht aktiv/.test(e.message)) {
+					return null;
+				}
+				if (scope === 'pods-root' && e instanceof AgentError && e.status === 404) return null; // Agent < 0.9
 				if (e instanceof AgentError && e.status === 404) {
 					// Route unbekannt = Agent kennt das Git-Backend (bzw. Pod-Repos) noch nicht
 					error = t('git.agentOutdated');
@@ -36,13 +42,13 @@ export const load: PageServerLoad = async ({ locals }) => {
 					error = e instanceof AgentError ? e.message : t('git.agentUnreachable');
 				}
 			}
-			const kind = scope === 'pods' ? 'pod' : 'stack';
+			const kind = scope === 'pods' ? 'pod' : scope === 'pods-root' ? 'podroot' : 'stack';
 			return {
 				key: `${server.id}:${scope}`,
 				id: server.id,
 				scope,
 				name: server.name,
-				path: scope === 'pods' ? (status?.path ?? '') : server.stacksPath,
+				path: scope === 'stacks' ? server.stacksPath : (status?.path ?? ''),
 				// Remote wird nur maskiert ausgeliefert — kann Zugangsdaten enthalten.
 				// Gespeichert wird es nur fürs Stacks-Repo (Altbestand); beim Pod-Repo
 				// liegt es allein im Repo selbst.
@@ -56,7 +62,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 			};
 		});
 	});
-	return { repos: await Promise.all(jobs) };
+	return { repos: (await Promise.all(jobs)).filter((r) => r !== null) };
 };
 
 /** Zeigt das Remote ohne eingebettete Zugangsdaten an. */
@@ -73,7 +79,8 @@ export const actions: Actions = {
 		const remoteRaw = String(form.get('remote') ?? '').trim();
 		const writeGitignore = form.get('writeGitignore') === 'on';
 		const overwrite = form.get('overwriteGitignore') === 'on';
-		const scope: GitScope = form.get('scope') === 'pods' ? 'pods' : 'stacks';
+		const raw = String(form.get('scope') ?? '');
+		const scope: GitScope = raw === 'pods' || raw === 'pods-root' ? raw : 'stacks';
 
 		const [server] = await db.select().from(servers).where(eq(servers.id, id));
 		if (!server) return fail(404, { error: t('stack.serverNotFound') });

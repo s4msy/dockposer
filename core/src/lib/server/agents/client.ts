@@ -1,3 +1,4 @@
+import type { StackKind } from '#lib/updates.ts';
 // Agent-Client: Core → Agent, HTTP + Bearer-Token. TLS macht der Proxy vor dem Agent.
 
 export interface AgentHealth {
@@ -6,7 +7,14 @@ export interface AgentHealth {
 	docker_version: string;
 	disk: { stacks_path: string; free_bytes: number };
 	/** ab Agent 0.5.0 */
-	pods?: { enabled: boolean; path: string; podman_version: string; problem: string };
+	pods?: {
+		enabled: boolean;
+		path: string;
+		podman_version: string;
+		problem: string;
+		/** ab Agent 0.9: rootless (user) und/oder rootful (root) */
+		scopes?: { name: 'user' | 'root'; path: string; enabled: boolean; problem: string; user: string }[];
+	};
 }
 
 export class AgentError extends Error {
@@ -48,6 +56,9 @@ export async function agentFetch<T>(
 	}
 	return res.json() as Promise<T>;
 }
+
+/** Agent-Pfad für eine Art: Stacks unter /v1/stacks, Pods (beide Bereiche) unter /v1/pods */
+export const agentBase = (kind: StackKind) => (kind === 'stack' ? '/v1/stacks' : '/v1/pods');
 
 export const checkHealth = (baseUrl: string, token: string) =>
 	agentFetch<AgentHealth>(baseUrl, token, '/v1/health');
@@ -152,11 +163,11 @@ export interface AgentImage {
 	auto_update?: string;
 }
 
-export const fetchImages = (baseUrl: string, token: string, stack: string, kind: 'stack' | 'pod' = 'stack') =>
+export const fetchImages = (baseUrl: string, token: string, stack: string, kind: StackKind = 'stack') =>
 	agentFetch<AgentImage[]>(
 		baseUrl,
 		token,
-		`/v1/${kind === 'pod' ? 'pods' : 'stacks'}/${encodeURIComponent(stack)}/images`,
+		`${agentBase(kind)}/${encodeURIComponent(stack)}/images${kind === 'podroot' ? '?scope=root' : ''}`,
 		{},
 		30_000
 	);
@@ -178,9 +189,9 @@ export interface AgentGitStatus {
 	path?: string;
 }
 
-/** 'stacks' = Repo am Stacks-Pfad, 'pods' = eigenes Repo im Quadlet-Pfad */
-export type GitScope = 'stacks' | 'pods';
-const scopeQuery = (scope: GitScope) => (scope === 'pods' ? '?scope=pods' : '');
+/** 'stacks' = Repo am Stacks-Pfad, 'pods' = Repo im rootless, 'pods-root' im rootful Quadlet-Pfad */
+export type GitScope = 'stacks' | 'pods' | 'pods-root';
+const scopeQuery = (scope: GitScope) => (scope === 'stacks' ? '' : `?scope=${scope}`);
 
 export const fetchGitStatus = (baseUrl: string, token: string, scope: GitScope = 'stacks') =>
 	agentFetch<AgentGitStatus>(baseUrl, token, '/v1/git/status' + scopeQuery(scope), {}, 15_000);
@@ -293,11 +304,23 @@ export const runPrune = (baseUrl: string, token: string) =>
 
 // ── Pods (Podman/Quadlet, ab Agent 0.5.0) ───────────────────────────────
 // Gleiches Format wie Stacks: Liste, ps und Stats sind deckungsgleich.
-export const fetchPods = (baseUrl: string, token: string) =>
-	agentFetch<AgentStack[]>(baseUrl, token, '/v1/pods');
 
-export const fetchPodPs = (baseUrl: string, token: string, pod: string) =>
-	agentFetch<AgentContainer[]>(baseUrl, token, `/v1/pods/${encodeURIComponent(pod)}/ps`);
+/** 'user' = rootless (~/.config/containers/systemd), 'root' = rootful (/etc/containers/systemd, ab Agent 0.9) */
+export type PodScope = 'user' | 'root';
+
+/** Query für Agent-Aufrufe; 'user' bleibt ohne Parameter (versteht auch ein alter Agent) */
+function podQuery(scope: PodScope, extra: Record<string, string> = {}): string {
+	const p = new URLSearchParams(extra);
+	if (scope === 'root') p.set('scope', 'root');
+	const q = p.toString();
+	return q ? `?${q}` : '';
+}
+
+export const fetchPods = (baseUrl: string, token: string) =>
+	agentFetch<(AgentStack & { scope?: PodScope })[]>(baseUrl, token, '/v1/pods');
+
+export const fetchPodPs = (baseUrl: string, token: string, pod: string, scope: PodScope = 'user') =>
+	agentFetch<AgentContainer[]>(baseUrl, token, `/v1/pods/${encodeURIComponent(pod)}/ps${podQuery(scope)}`);
 
 // ── Pods bearbeiten (Phase 2) ──────────────────────────────────────────────
 
@@ -308,11 +331,11 @@ export interface PodFile {
 	secret: boolean;
 }
 
-export const fetchPodFiles = (baseUrl: string, token: string, pod: string) =>
+export const fetchPodFiles = (baseUrl: string, token: string, pod: string, scope: PodScope = 'user') =>
 	agentFetch<{ files: PodFile[]; path: string; hash: string }>(
 		baseUrl,
 		token,
-		`/v1/pods/${encodeURIComponent(pod)}/files`
+		`/v1/pods/${encodeURIComponent(pod)}/files${podQuery(scope)}`
 	);
 
 /** Antwort jeder Pod-Änderung. Ungültige Dateien kommen als AgentError (422). */
@@ -325,10 +348,10 @@ export interface PodChangeResult {
 	git_error?: string;
 }
 
-const gitQuery = (git?: { message: string }) =>
-	git ? `?git=1&message=${encodeURIComponent(git.message)}` : '';
+const gitParams = (git?: { message: string }): Record<string, string> =>
+	git ? { git: '1', message: git.message } : {};
 
-// Der Generator-Lauf prüft alle Pods des Servers — großzügiger Timeout.
+// Der Generator-Lauf prüft alle Pods des Bereichs — großzügiger Timeout.
 const POD_EDIT_TIMEOUT = 45_000;
 
 export const putPodFile = (
@@ -337,21 +360,29 @@ export const putPodFile = (
 	pod: string,
 	file: string,
 	content: string,
-	git?: { message: string }
+	git?: { message: string },
+	scope: PodScope = 'user'
 ) =>
 	agentFetch<PodChangeResult>(
 		baseUrl,
 		token,
-		`/v1/pods/${encodeURIComponent(pod)}/files/${encodeURIComponent(file)}${gitQuery(git)}`,
+		`/v1/pods/${encodeURIComponent(pod)}/files/${encodeURIComponent(file)}${podQuery(scope, gitParams(git))}`,
 		{ method: 'PUT', body: content },
 		POD_EDIT_TIMEOUT
 	);
 
-export const deletePodFile = (baseUrl: string, token: string, pod: string, file: string, git?: { message: string }) =>
+export const deletePodFile = (
+	baseUrl: string,
+	token: string,
+	pod: string,
+	file: string,
+	git?: { message: string },
+	scope: PodScope = 'user'
+) =>
 	agentFetch<PodChangeResult>(
 		baseUrl,
 		token,
-		`/v1/pods/${encodeURIComponent(pod)}/files/${encodeURIComponent(file)}${gitQuery(git)}`,
+		`/v1/pods/${encodeURIComponent(pod)}/files/${encodeURIComponent(file)}${podQuery(scope, gitParams(git))}`,
 		{ method: 'DELETE' },
 		POD_EDIT_TIMEOUT
 	);
@@ -361,44 +392,54 @@ export const createPod = (
 	token: string,
 	name: string,
 	files: Record<string, string>,
-	git?: { message: string }
+	git?: { message: string },
+	scope: PodScope = 'user'
 ) =>
 	agentFetch<PodChangeResult & { created: boolean; name: string }>(
 		baseUrl,
 		token,
-		`/v1/pods${gitQuery(git)}`,
+		`/v1/pods${podQuery(scope, gitParams(git))}`,
 		{ method: 'POST', body: JSON.stringify({ name, files }), headers: { 'Content-Type': 'application/json' } },
 		POD_EDIT_TIMEOUT
 	);
 
-export const deletePod = (baseUrl: string, token: string, pod: string, git?: { message: string }) =>
+export const deletePod = (
+	baseUrl: string,
+	token: string,
+	pod: string,
+	git?: { message: string },
+	scope: PodScope = 'user'
+) =>
 	agentFetch<PodChangeResult & { deleted: boolean }>(
 		baseUrl,
 		token,
-		`/v1/pods/${encodeURIComponent(pod)}${gitQuery(git)}`,
+		`/v1/pods/${encodeURIComponent(pod)}${podQuery(scope, gitParams(git))}`,
 		{ method: 'DELETE' },
 		POD_EDIT_TIMEOUT
 	);
 
-// ── podman-auto-update.timer (serverweit) ──────────────────────────────────
+// ── podman-auto-update.timer (pro Bereich: rootless und rootful getrennt) ──
 
 export interface AutoUpdateTimer {
 	enabled: boolean;
 	active: boolean;
+	/** Kalenderzeit des nächsten Laufs, ohne Zufallsversatz */
 	next_run?: string;
+	/** Podman startet zufällig bis zu so viele Sekunden später (Standard 900) */
+	random_delay_sec?: number;
 	last_run?: string;
 	/** systemd-Result des letzten Laufs: success, exit-code, … */
 	last_result?: string;
 }
 
-export const fetchAutoUpdateTimer = (baseUrl: string, token: string) =>
-	agentFetch<AutoUpdateTimer>(baseUrl, token, '/v1/pods-autoupdate', {}, 15_000);
+export const fetchAutoUpdateTimer = (baseUrl: string, token: string, scope: PodScope = 'user') =>
+	agentFetch<AutoUpdateTimer>(baseUrl, token, `/v1/pods-autoupdate${podQuery(scope)}`, {}, 15_000);
 
-export const setAutoUpdateTimer = (baseUrl: string, token: string, enabled: boolean) =>
+export const setAutoUpdateTimer = (baseUrl: string, token: string, enabled: boolean, scope: PodScope = 'user') =>
 	agentFetch<AutoUpdateTimer>(
 		baseUrl,
 		token,
-		'/v1/pods-autoupdate',
+		`/v1/pods-autoupdate${podQuery(scope)}`,
 		{ method: 'POST', body: JSON.stringify({ enabled }), headers: { 'Content-Type': 'application/json' } },
 		30_000
 	);

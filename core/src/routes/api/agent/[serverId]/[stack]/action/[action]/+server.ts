@@ -4,7 +4,8 @@ import { db } from '#lib/server/db/index.ts';
 import { servers } from '#lib/server/db/schema.ts';
 import { eq } from 'drizzle-orm';
 import { decrypt } from '#lib/server/crypto.ts';
-import { agentStream, AgentError } from '#lib/server/agents/client.ts';
+import { agentStream, agentBase, AgentError } from '#lib/server/agents/client.ts';
+import { isPodKind, type StackKind } from '#lib/updates.ts';
 import { engine } from '#lib/server/alerts/engine.ts';
 import { recordUpdateRun } from '#lib/server/updates/run.ts';
 import { checkStackUpdates } from '#lib/server/updates/checker.ts';
@@ -16,7 +17,9 @@ const ALLOWED_POD = new Set(['start', 'stop', 'restart', 'update']);
 
 export const POST: RequestHandler = async ({ locals, params, url }) => {
 	if (!locals.user) error(401, 'nicht angemeldet');
-	const isPod = url.searchParams.get('kind') === 'pod';
+	const kindParam = url.searchParams.get('kind') ?? 'stack';
+	const isPod = isPodKind(kindParam);
+	const kind: StackKind = isPod ? (kindParam as StackKind) : 'stack';
 	if (!(isPod ? ALLOWED_POD : ALLOWED).has(params.action)) error(400, 'unbekannte Aktion');
 
 	const [server] = await db.select().from(servers).where(eq(servers.id, Number(params.serverId)));
@@ -86,13 +89,13 @@ export const POST: RequestHandler = async ({ locals, params, url }) => {
 						/* Client war schon weg */
 					}
 				} finally {
-					await recordUpdateRun(server.id, params.stack, 'manual', buffer, startedAt, isPod ? 'pod' : 'stack').catch((e) =>
+					await recordUpdateRun(server.id, params.stack, 'manual', buffer, startedAt, kind).catch((e) =>
 						console.error('[updates] Aufzeichnung fehlgeschlagen:', e)
 					);
 					// Frisch nachprüfen: Der Feed stimmt sofort, und eine offene
 					// „Update verfügbar"-Meldung verschwindet, statt bis zum nächsten
 					// Prüflauf (Default 6 h) im Alert-Center stehen zu bleiben.
-					await checkStackUpdates(server, params.stack, isPod ? 'pod' : 'stack')
+					await checkStackUpdates(server, params.stack, kind)
 						.then((entries) => syncUpdateAlert(server.id, params.stack, entries, 'manual', false))
 						.catch((e) => console.warn('[updates] Nachprüfung fehlgeschlagen:', e));
 				}

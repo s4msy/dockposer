@@ -5,6 +5,7 @@ import { servers } from '#lib/server/db/schema.ts';
 import { eq } from 'drizzle-orm';
 import { decrypt } from '#lib/server/crypto.ts';
 import { fetchStackPs, fetchPodPs, fetchStats, AgentError } from '#lib/server/agents/client.ts';
+import { isPodKind, podScopeOf } from '#lib/updates.ts';
 
 export const GET: RequestHandler = async ({ locals, params, url }) => {
 	if (!locals.user) error(401, 'nicht angemeldet');
@@ -13,8 +14,8 @@ export const GET: RequestHandler = async ({ locals, params, url }) => {
 	const token = decrypt(server.agentTokenEnc);
 	try {
 		const [containers, stats] = await Promise.all([
-			url.searchParams.get('kind') === 'pod'
-				? fetchPodPs(server.baseUrl, token, params.stack)
+			isPodKind(url.searchParams.get('kind') ?? '')
+				? fetchPodPs(server.baseUrl, token, params.stack, podScopeOf(url.searchParams.get('kind') ?? ''))
 				: fetchStackPs(server.baseUrl, token, params.stack),
 			fetchStats(server.baseUrl, token).catch(() => []) // Stats sind nice-to-have
 		]);

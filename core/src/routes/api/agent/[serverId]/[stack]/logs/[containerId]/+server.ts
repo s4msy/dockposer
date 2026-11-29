@@ -5,6 +5,7 @@ import { servers } from '#lib/server/db/schema.ts';
 import { eq } from 'drizzle-orm';
 import { decrypt } from '#lib/server/crypto.ts';
 import { agentStream, AgentError } from '#lib/server/agents/client.ts';
+import { isPodKind } from '#lib/updates.ts';
 
 export const GET: RequestHandler = async ({ locals, params, url }) => {
 	if (!locals.user) error(401, 'nicht angemeldet');
@@ -19,7 +20,7 @@ export const GET: RequestHandler = async ({ locals, params, url }) => {
 			server.baseUrl,
 			decrypt(server.agentTokenEnc),
 			// Pod-Container liest der Agent über Podman, Stack-Container über Docker
-			`${url.searchParams.get('kind') === 'pod' ? '/v1/pods/containers' : '/v1/containers'}/${params.containerId}/logs?tail=${tail}`,
+			`${isPodKind(url.searchParams.get('kind') ?? '') ? '/v1/pods/containers' : '/v1/containers'}/${params.containerId}/logs?tail=${tail}${url.searchParams.get('kind') === 'podroot' ? '&scope=root' : ''}`,
 			'GET'
 		);
 		return new Response(upstream.body, {

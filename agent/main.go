@@ -31,7 +31,7 @@ import (
 	"time"
 )
 
-const version = "0.8.0"
+const version = "0.9.0"
 
 var (
 	token      string
@@ -115,9 +115,18 @@ func main() {
 	pods := "aus"
 	switch {
 	case podsEnabled:
-		pods = podsDir + " (Podman " + podmanVersion + ")"
-	case podsProblem != "":
-		pods = "aus — " + podsProblem
+		var parts []string
+		for _, sc := range podScopes {
+			if sc.Enabled {
+				parts = append(parts, sc.Name+": "+sc.Dir)
+			}
+		}
+		pods = strings.Join(parts, ", ") + " (Podman " + podmanVersion + ")"
+		if p := podsProblemText(); p != "" {
+			pods += " — " + p
+		}
+	case podsProblemText() != "":
+		pods = "aus — " + podsProblemText()
 	}
 	stacksLog := stacksDir
 	if !dockerEnabled() {
@@ -165,8 +174,18 @@ func handleHealth(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	diskPath := stacksDir
+	scopes := []map[string]any{}
+	firstPath := ""
+	for _, sc := range podScopes {
+		scopes = append(scopes, map[string]any{
+			"name": sc.Name, "path": sc.Dir, "enabled": sc.Enabled, "problem": sc.Problem, "user": sc.username,
+		})
+		if sc.Enabled && firstPath == "" {
+			firstPath = sc.Dir
+		}
+	}
 	if diskPath == "" {
-		diskPath = podsDir
+		diskPath = firstPath
 	}
 	var st syscall.Statfs_t
 	var free, total uint64
@@ -180,9 +199,11 @@ func handleHealth(w http.ResponseWriter, r *http.Request) {
 		"disk":           map[string]any{"stacks_path": diskPath, "free_bytes": free, "total_bytes": total},
 		"pods": map[string]any{
 			"enabled":        podsEnabled,
-			"path":           podsDir,
+			"path":           firstPath,
 			"podman_version": podmanVersion,
-			"problem":        podsProblem,
+			"problem":        podsProblemText(),
+			// ab 0.9: user (rootless) und/oder root (rootful)
+			"scopes": scopes,
 		},
 	})
 }
@@ -197,6 +218,8 @@ type stackInfo struct {
 	ServicesUnhealthy int      `json:"services_unhealthy"`
 	Drift             bool     `json:"drift"`
 	DriftServices     []string `json:"drift_services,omitempty"`
+	// nur Pods: "user" (rootless) oder "root" (rootful)
+	Scope string `json:"scope,omitempty"`
 }
 
 func handleStacks(w http.ResponseWriter, r *http.Request) {

@@ -18,7 +18,8 @@
 		policy,
 		checkError = null,
 		policySaved = false,
-		automation
+		automation,
+		actionQuery = ''
 	}: {
 		kind?: 'stack' | 'pod';
 		updates: UpdateEntry[];
@@ -33,6 +34,8 @@
 		policySaved?: boolean;
 		/** Ersetzt die Policy-Auswahl — bei Pods steuert Podmans Timer das Automatische */
 		automation?: Snippet;
+		/** wird an Formular-Aktionen gehängt (z. B. &scope=root) */
+		actionQuery?: string;
 	} = $props();
 	const t = $derived(translator(page.data.locale ?? 'en'));
 </script>
@@ -114,7 +117,7 @@
 		<small style="color: var(--color-text-dim); display: block; margin-bottom: var(--space-2);">{healthHint}</small>
 	{/if}
 	<div style="display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2);">
-		<form method="POST" action="?/checkUpdates" use:enhance>
+		<form method="POST" action={`?/checkUpdates${actionQuery}`} use:enhance>
 			<button style="background: transparent; color: var(--color-primary); border: 1px solid var(--color-primary);" disabled={agentOffline}>{t('stack.checkUpdates')}</button>
 		</form>
 		<button disabled={!!busy || agentOffline} onclick={onRun}>{t('stack.runUpdate')}</button>

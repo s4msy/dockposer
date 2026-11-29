@@ -7,7 +7,7 @@ package main
 // erwarten. Der Stacks-Ordner bleibt Docker vorbehalten. Die Unterscheidung
 // ergibt sich aus dem Ort, nicht aus dem Dateiinhalt.
 //
-// Nur rootless und erst ab Podman 6.0. Ältere Versionen werden erkannt und
+// Rootless und rootful (siehe podScope), erst ab Podman 6.0. Ältere Versionen werden erkannt und
 // abgelehnt, statt halb zu funktionieren.
 //
 // Gegenüber dem Core sehen Pods aus wie Stacks: gleiche Listen-, ps-, Stats-
@@ -16,6 +16,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -24,21 +25,46 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
 const minPodmanMajor = 6
 
+// podScope: ein Quadlet-Bereich mit eigenem systemd und eigenem Podman.
+//
+//   - "user": rootless — ~/.config/containers/systemd, `systemctl --user`.
+//     Läuft der Agent selbst als dieser Benutzer, direkt; läuft er als root
+//     (DOCKPOSER_PODS_USER), wechselt er für jeden Befehl in den Benutzer.
+//   - "root": rootful — /etc/containers/systemd, System-systemd. Nur wenn der
+//     Agent als root läuft.
+//
+// Beide Bereiche sind vollständig getrennt (eigene Container, Images,
+// Volumes, Timer, Git-Repos) — Podman sieht sie auch so.
+type podScope struct {
+	Name    string // "user" | "root"
+	Dir     string
+	Enabled bool
+	Problem string
+	Version string
+	// Nur wenn der Agent als root läuft und für einen Benutzer arbeitet
+	asUser   bool
+	uid, gid int
+	groups   []uint32
+	username string
+	home     string
+}
+
 var (
-	podsDir       string
-	podsEnabled   bool
-	podsProblem   string // warum Pods aus sind, obwohl ein Pfad gesetzt ist
-	podmanVersion string
+	podScopes     []*podScope
+	podsEnabled   bool   // mindestens ein Bereich aktiv
+	podmanVersion string // vom ersten aktiven Bereich
 	podLocks      sync.Map
 )
 
@@ -48,37 +74,208 @@ var (
 // `docker`-Befehl stillschweigend Podman ansprechen.
 func dockerEnabled() bool { return stacksDir != "" }
 
+func scopeByName(name string) *podScope {
+	for _, sc := range podScopes {
+		if sc.Name == name && sc.Enabled {
+			return sc
+		}
+	}
+	return nil
+}
+
+// Bereich aus ?scope= — ohne Angabe der rootless-Bereich (alte Cores), sonst root.
+func scopeFromRequest(r *http.Request) *podScope {
+	if name := r.URL.Query().Get("scope"); name != "" {
+		return scopeByName(name)
+	}
+	if sc := scopeByName("user"); sc != nil {
+		return sc
+	}
+	return scopeByName("root")
+}
+
+// Bereich zu einem Pfad — für Git, das nur den Repo-Pfad kennt.
+func scopeByDir(dir string) *podScope {
+	for _, sc := range podScopes {
+		if sc.Enabled && sc.Dir == dir {
+			return sc
+		}
+	}
+	return nil
+}
+
+func (sc *podScope) cmd(ctx context.Context, name string, args ...string) *exec.Cmd {
+	c := exec.CommandContext(ctx, name, args...)
+	if sc != nil && sc.asUser {
+		c.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{
+			Uid: uint32(sc.uid), Gid: uint32(sc.gid), Groups: sc.groups,
+		}}
+		runtime := fmt.Sprintf("/run/user/%d", sc.uid)
+		c.Env = append(os.Environ(),
+			"HOME="+sc.home, "USER="+sc.username, "LOGNAME="+sc.username,
+			"XDG_RUNTIME_DIR="+runtime,
+			"DBUS_SESSION_BUS_ADDRESS=unix:path="+runtime+"/bus",
+		)
+		// rootless Podman stolpert über ein Arbeitsverzeichnis, das der
+		// Benutzer nicht lesen darf (/root)
+		c.Dir = sc.home
+	}
+	return c
+}
+
+func (sc *podScope) run(ctx context.Context, dir string, timeout time.Duration, name string, args ...string) (string, error) {
+	c, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	cmd := sc.cmd(c, name, args...)
+	if dir != "" {
+		cmd.Dir = dir
+	}
+	var buf bytes.Buffer
+	cmd.Stdout = &buf
+	cmd.Stderr = &buf
+	err := cmd.Run()
+	return buf.String(), err
+}
+
+// Nur stdout — für JSON-Ausgaben. Podman schreibt Warnungen (z. B. zur
+// cgroup) auf stderr; mitgemischt wäre das JSON unlesbar.
+func (sc *podScope) output(ctx context.Context, timeout time.Duration, name string, args ...string) (string, error) {
+	c, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	cmd := sc.cmd(c, name, args...)
+	var out, errb bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &errb
+	if err := cmd.Run(); err != nil {
+		msg := strings.TrimSpace(errb.String())
+		if msg == "" {
+			msg = err.Error()
+		}
+		return out.String(), fmt.Errorf("%s", lastLine(msg))
+	}
+	return out.String(), nil
+}
+
+func lastLine(s string) string {
+	s = strings.TrimSpace(s)
+	if i := strings.LastIndexByte(s, '\n'); i >= 0 {
+		return s[i+1:]
+	}
+	return s
+}
+
+// systemctl mit dem passenden Manager: --user für rootless, System für root
+func (sc *podScope) systemctl(args ...string) []string {
+	if sc.Name == "root" {
+		return args
+	}
+	return append([]string{"--user"}, args...)
+}
+
+func (sc *podScope) systemctlCmd() string {
+	if sc.Name == "root" {
+		return "systemctl"
+	}
+	return "systemctl --user"
+}
+
+// Neue Dateien und Ordner dem Benutzer geben, wenn der Agent als root für ihn
+// schreibt — sonst gehörten sie root, und Podman/Git des Benutzers kämen nicht
+// heran.
+func (sc *podScope) own(path string) {
+	if sc != nil && sc.asUser {
+		os.Lchown(path, sc.uid, sc.gid)
+	}
+}
+
 func initPods() {
-	podsDir = os.Getenv("DOCKPOSER_PODS")
-	if podsDir == "" {
+	if os.Geteuid() != 0 {
+		// Klassisch: Agent läuft als der Pod-Benutzer
+		dir := os.Getenv("DOCKPOSER_PODS")
+		if dir == "" {
+			return
+		}
+		addScope(&podScope{Name: "user", Dir: dir})
 		return
 	}
-	if abs, err := filepath.Abs(podsDir); err == nil {
-		podsDir = abs
+	// Agent als root: rootful-Bereich, optional ein rootless-Benutzer
+	if name := os.Getenv("DOCKPOSER_PODS_USER"); name != "" {
+		sc := &podScope{Name: "user", asUser: true}
+		u, err := user.Lookup(name)
+		if err != nil {
+			sc.Problem = "Benutzer " + name + " nicht gefunden"
+			podScopes = append(podScopes, sc)
+		} else {
+			sc.uid, _ = strconv.Atoi(u.Uid)
+			sc.gid, _ = strconv.Atoi(u.Gid)
+			sc.username, sc.home = u.Username, u.HomeDir
+			if gids, err := u.GroupIds(); err == nil {
+				for _, g := range gids {
+					if n, err := strconv.Atoi(g); err == nil {
+						sc.groups = append(sc.groups, uint32(n))
+					}
+				}
+			}
+			sc.Dir = os.Getenv("DOCKPOSER_PODS")
+			if sc.Dir == "" {
+				sc.Dir = filepath.Join(u.HomeDir, ".config/containers/systemd")
+			}
+			addScope(sc)
+		}
 	}
-	if os.Geteuid() == 0 {
-		podsProblem = "Pods werden nur rootless unterstützt — der Agent läuft als root"
-		return
+	if dir := os.Getenv("DOCKPOSER_PODS_ROOT"); dir != "" && dir != "off" {
+		addScope(&podScope{Name: "root", Dir: dir})
+	} else if os.Getenv("DOCKPOSER_PODS") != "" && os.Getenv("DOCKPOSER_PODS_USER") == "" {
+		podScopes = append(podScopes, &podScope{Name: "user", Dir: os.Getenv("DOCKPOSER_PODS"),
+			Problem: "Agent läuft als root — für rootless DOCKPOSER_PODS_USER setzen (Installer: --pods-user)"})
 	}
-	out, err := run(context.Background(), "", 10*time.Second, "podman", "version", "--format", "{{.Client.Version}}")
+}
+
+func addScope(sc *podScope) {
+	podScopes = append(podScopes, sc)
+	if abs, err := filepath.Abs(sc.Dir); err == nil {
+		sc.Dir = abs
+	}
+	ctx := context.Background()
+	out, err := sc.output(ctx, 10*time.Second, "podman", "version", "--format", "{{.Client.Version}}")
 	if err != nil {
-		podsProblem = "podman nicht gefunden oder nicht ausführbar: " + strings.TrimSpace(out)
+		sc.Problem = "podman nicht gefunden oder nicht ausführbar: " + err.Error()
 		return
 	}
-	podmanVersion = strings.TrimSpace(out)
-	if major := leadingInt(podmanVersion); major < minPodmanMajor {
-		podsProblem = fmt.Sprintf("Podman %s wird nicht unterstützt (ab %d.0)", podmanVersion, minPodmanMajor)
+	sc.Version = strings.TrimSpace(out)
+	if major := leadingInt(sc.Version); major < minPodmanMajor {
+		sc.Problem = fmt.Sprintf("Podman %s wird nicht unterstützt (ab %d.0)", sc.Version, minPodmanMajor)
 		return
 	}
-	if out, err := run(context.Background(), "", 10*time.Second, "systemctl", "--user", "show-environment"); err != nil {
-		podsProblem = "keine systemd-Benutzersitzung erreichbar (loginctl enable-linger?): " + firstLine(out)
+	if out, err := sc.run(ctx, "", 10*time.Second, "systemctl", sc.systemctl("show-environment")...); err != nil {
+		if sc.Name == "user" {
+			sc.Problem = "keine systemd-Benutzersitzung erreichbar (loginctl enable-linger?): " + firstLine(out)
+		} else {
+			sc.Problem = "systemd nicht erreichbar: " + firstLine(out)
+		}
 		return
 	}
-	if err := os.MkdirAll(podsDir, 0o755); err != nil {
-		podsProblem = "Pods-Ordner nicht anlegbar: " + err.Error()
+	if err := os.MkdirAll(sc.Dir, 0o755); err != nil {
+		sc.Problem = "Pods-Ordner nicht anlegbar: " + err.Error()
 		return
 	}
+	sc.own(sc.Dir)
+	sc.Enabled = true
 	podsEnabled = true
+	if podmanVersion == "" {
+		podmanVersion = sc.Version
+	}
+}
+
+// Zusammenfassung für Health/Logs, wenn kein Bereich läuft
+func podsProblemText() string {
+	var ps []string
+	for _, sc := range podScopes {
+		if sc.Problem != "" {
+			ps = append(ps, sc.Name+": "+sc.Problem)
+		}
+	}
+	return strings.Join(ps, "; ")
 }
 
 func leadingInt(s string) int {
@@ -101,6 +298,7 @@ func firstLine(s string) string {
 // ── Quadlet-Dateien lesen ─────────────────────────────────────────────────
 
 type podDef struct {
+	Scope      *podScope
 	Name       string
 	Dir        string
 	PodUnit    string   // z. B. paperless-pod.service, leer ohne .pod-Datei
@@ -130,16 +328,16 @@ func quadletServiceName(path string) string {
 	return stem + ".service"
 }
 
-func readPod(name string) (podDef, bool) {
-	if !nameRe.MatchString(name) {
+func readPod(sc *podScope, name string) (podDef, bool) {
+	if sc == nil || !nameRe.MatchString(name) {
 		return podDef{}, false
 	}
-	dir := filepath.Join(podsDir, name)
+	dir := filepath.Join(sc.Dir, name)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return podDef{}, false
 	}
-	def := podDef{Name: name, Dir: dir}
+	def := podDef{Scope: sc, Name: name, Dir: dir}
 	for _, e := range entries {
 		if e.IsDir() || strings.HasPrefix(e.Name(), ".") {
 			continue
@@ -164,8 +362,11 @@ func readPod(name string) (podDef, bool) {
 	return def, true
 }
 
-func listPods() []podDef {
-	entries, err := os.ReadDir(podsDir)
+func listPods(sc *podScope) []podDef {
+	if sc == nil {
+		return nil
+	}
+	entries, err := os.ReadDir(sc.Dir)
 	if err != nil {
 		return nil
 	}
@@ -174,7 +375,7 @@ func listPods() []podDef {
 		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
 			continue
 		}
-		if def, ok := readPod(e.Name()); ok {
+		if def, ok := readPod(sc, e.Name()); ok {
 			pods = append(pods, def)
 		}
 	}
@@ -182,9 +383,9 @@ func listPods() []podDef {
 }
 
 // Unit → Pod-Name, für die Zuordnung von Events.
-func unitIndex() map[string]string {
+func unitIndex(sc *podScope) map[string]string {
 	idx := map[string]string{}
-	for _, p := range listPods() {
+	for _, p := range listPods(sc) {
 		for _, u := range p.Containers {
 			idx[u] = p.Name
 		}
@@ -221,10 +422,10 @@ type podmanContainer struct {
 
 // Vollständige JSON-Ausgabe statt Einzel-Templates: Seit Podman 6.0 liefert
 // `{{json .Labels}}` key=value-Paare statt eines Objekts.
-func podmanPs(ctx context.Context) ([]podmanContainer, error) {
-	out, err := run(ctx, "", 15*time.Second, "podman", "ps", "--all", "--format", "json")
+func podmanPs(ctx context.Context, sc *podScope) ([]podmanContainer, error) {
+	out, err := sc.output(ctx, 15*time.Second, "podman", "ps", "--all", "--format", "json")
 	if err != nil {
-		return nil, fmt.Errorf("podman ps: %s", firstLine(out))
+		return nil, fmt.Errorf("podman ps: %v", err)
 	}
 	var rows []podmanContainer
 	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &rows); err != nil {
@@ -261,53 +462,71 @@ func containersOf(def podDef, all []podmanContainer) []podmanContainer {
 
 func handlePods(w http.ResponseWriter, r *http.Request) {
 	result := []stackInfo{}
-	if !podsEnabled {
-		writeJSON(w, result)
-		return
-	}
-	all, err := podmanPs(r.Context())
-	if err != nil {
-		httpErr(w, 502, err.Error())
-		return
-	}
-	for _, def := range listPods() {
-		info := stackInfo{Name: def.Name, Path: def.Dir, ComposeHash: hashPodFiles(def), ServicesTotal: len(def.Containers)}
-		for _, c := range containersOf(def, all) {
-			if c.State == "running" {
-				info.ServicesRunning++
-				if healthFromStatus(c.Status) == "unhealthy" {
-					info.ServicesUnhealthy++
+	for _, sc := range podScopes {
+		if !sc.Enabled {
+			continue
+		}
+		all, err := podmanPs(r.Context(), sc)
+		if err != nil {
+			httpErr(w, 502, err.Error())
+			return
+		}
+		for _, def := range listPods(sc) {
+			info := stackInfo{Name: def.Name, Path: def.Dir, ComposeHash: hashPodFiles(def), ServicesTotal: len(def.Containers), Scope: sc.Name}
+			for _, c := range containersOf(def, all) {
+				if c.State == "running" {
+					info.ServicesRunning++
+					if healthFromStatus(c.Status) == "unhealthy" {
+						info.ServicesUnhealthy++
+					}
 				}
 			}
+			switch {
+			case info.ServicesTotal == 0:
+				info.State = "unknown"
+			case info.ServicesRunning == 0:
+				info.State = "stopped"
+			case info.ServicesRunning < info.ServicesTotal:
+				info.State = "partial"
+			case info.ServicesUnhealthy > 0:
+				info.State = "unhealthy"
+			default:
+				info.State = "running"
+			}
+			result = append(result, info)
 		}
-		switch {
-		case info.ServicesTotal == 0:
-			info.State = "unknown"
-		case info.ServicesRunning == 0:
-			info.State = "stopped"
-		case info.ServicesRunning < info.ServicesTotal:
-			info.State = "partial"
-		case info.ServicesUnhealthy > 0:
-			info.State = "unhealthy"
-		default:
-			info.State = "running"
-		}
-		result = append(result, info)
 	}
-	sort.Slice(result, func(i, j int) bool { return result[i].Name < result[j].Name })
+	sort.Slice(result, func(i, j int) bool {
+		if result[i].Name != result[j].Name {
+			return result[i].Name < result[j].Name
+		}
+		return result[i].Scope > result[j].Scope // user vor root
+	})
 	writeJSON(w, result)
 }
 
-func podFromRequest(w http.ResponseWriter, r *http.Request) (podDef, bool) {
-	if !podsEnabled {
+// Bereich aus der Anfrage, oder 404 mit Grund
+func scopeOrFail(w http.ResponseWriter, r *http.Request) *podScope {
+	sc := scopeFromRequest(r)
+	if sc == nil {
 		msg := "Pods sind auf diesem Server nicht aktiv"
-		if podsProblem != "" {
-			msg += ": " + podsProblem
+		if r.URL.Query().Get("scope") != "" {
+			msg = "Bereich „" + r.URL.Query().Get("scope") + "\" ist auf diesem Server nicht aktiv"
+		}
+		if p := podsProblemText(); p != "" {
+			msg += " (" + p + ")"
 		}
 		httpErr(w, 404, msg)
+	}
+	return sc
+}
+
+func podFromRequest(w http.ResponseWriter, r *http.Request) (podDef, bool) {
+	sc := scopeOrFail(w, r)
+	if sc == nil {
 		return podDef{}, false
 	}
-	def, ok := readPod(r.PathValue("name"))
+	def, ok := readPod(sc, r.PathValue("name"))
 	if !ok {
 		httpErr(w, 404, "Pod nicht gefunden")
 		return podDef{}, false
@@ -321,7 +540,7 @@ func handlePodPs(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	all, err := podmanPs(r.Context())
+	all, err := podmanPs(r.Context(), def.Scope)
 	if err != nil {
 		httpErr(w, 502, err.Error())
 		return
@@ -361,7 +580,7 @@ func podAction(verb string) http.HandlerFunc {
 		if !ok {
 			return
 		}
-		mu, _ := podLocks.LoadOrStore(def.Name, &sync.Mutex{})
+		mu, _ := podLocks.LoadOrStore(def.lockKey(), &sync.Mutex{})
 		lock := mu.(*sync.Mutex)
 		if !lock.TryLock() {
 			httpErr(w, 409, "Auf diesem Pod läuft bereits eine Aktion")
@@ -375,12 +594,15 @@ func podAction(verb string) http.HandlerFunc {
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Minute)
 		defer cancel()
-		script := "systemctl --user daemon-reload && systemctl --user " + verb + " " + strings.Join(quoteAll(units), " ") +
-			" && echo 'systemctl --user " + verb + ": " + strings.Join(units, ", ") + " — ok'"
-		cmd := exec.CommandContext(ctx, "sh", "-c", script)
+		sctl := def.Scope.systemctlCmd()
+		script := sctl + " daemon-reload && " + sctl + " " + verb + " " + strings.Join(quoteAll(units), " ") +
+			" && echo '" + sctl + " " + verb + ": " + strings.Join(units, ", ") + " — ok'"
+		cmd := def.Scope.cmd(ctx, "sh", "-c", script)
 		streamSSE(w, cmd)
 	}
 }
+
+func (d podDef) lockKey() string { return d.Scope.Name + "/" + d.Name }
 
 func quoteAll(xs []string) []string {
 	out := make([]string, len(xs))
@@ -391,8 +613,8 @@ func quoteAll(xs []string) []string {
 }
 
 func handlePodLogs(w http.ResponseWriter, r *http.Request) {
-	if !podsEnabled {
-		httpErr(w, 404, "Pods sind auf diesem Server nicht aktiv")
+	sc := scopeOrFail(w, r)
+	if sc == nil {
 		return
 	}
 	id := r.PathValue("id")
@@ -410,7 +632,7 @@ func handlePodLogs(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "podman", "logs", "--tail", tail, "--follow", id)
+	cmd := sc.cmd(ctx, "podman", "logs", "--tail", tail, "--follow", id)
 	streamSSE(w, cmd)
 }
 
@@ -424,7 +646,17 @@ type statRow struct {
 }
 
 func podmanStats(ctx context.Context) []statRow {
-	out, err := run(ctx, "", 20*time.Second, "podman", "stats", "--no-stream", "--format", "json")
+	var rows []statRow
+	for _, sc := range podScopes {
+		if sc.Enabled {
+			rows = append(rows, podmanStatsIn(ctx, sc)...)
+		}
+	}
+	return rows
+}
+
+func podmanStatsIn(ctx context.Context, sc *podScope) []statRow {
+	out, err := sc.output(ctx, 20*time.Second, "podman", "stats", "--no-stream", "--format", "json")
 	if err != nil {
 		return nil
 	}
@@ -513,8 +745,22 @@ func normalizePodmanEvent(line string, units map[string]string) []string {
 // Leitet Podman-Events normalisiert weiter, bis der Client geht. Podman hat
 // keinen Daemon; endet der Befehl trotzdem, wird er neu gestartet.
 func streamPodmanEvents(ctx context.Context, send func(string)) {
+	var wg sync.WaitGroup
+	for _, sc := range podScopes {
+		if sc.Enabled {
+			wg.Add(1)
+			go func(sc *podScope) {
+				defer wg.Done()
+				streamPodmanEventsIn(ctx, sc, send)
+			}(sc)
+		}
+	}
+	wg.Wait()
+}
+
+func streamPodmanEventsIn(ctx context.Context, sc *podScope, send func(string)) {
 	for ctx.Err() == nil {
-		cmd := exec.CommandContext(ctx, "podman", "events", "--format", "json",
+		cmd := sc.cmd(ctx, "podman", "events", "--format", "json",
 			"--filter", "type=container",
 			"--filter", "event=died",
 			"--filter", "event=start",
@@ -522,15 +768,15 @@ func streamPodmanEvents(ctx context.Context, send func(string)) {
 			"--filter", "event=health_status")
 		stdout, err := cmd.StdoutPipe()
 		if err == nil && cmd.Start() == nil {
-			units, loaded := unitIndex(), time.Now()
-			sc := bufio.NewScanner(stdout)
-			sc.Buffer(make([]byte, 64*1024), 1024*1024)
-			for sc.Scan() {
+			units, loaded := unitIndex(sc), time.Now()
+			lines := bufio.NewScanner(stdout)
+			lines.Buffer(make([]byte, 64*1024), 1024*1024)
+			for lines.Scan() {
 				// Neue oder umbenannte Pods ohne Neustart des Agents erkennen
 				if time.Since(loaded) > 30*time.Second {
-					units, loaded = unitIndex(), time.Now()
+					units, loaded = unitIndex(sc), time.Now()
 				}
-				for _, out := range normalizePodmanEvent(sc.Text(), units) {
+				for _, out := range normalizePodmanEvent(lines.Text(), units) {
 					send("data: " + out + "\n\n")
 				}
 			}

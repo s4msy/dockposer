@@ -322,8 +322,10 @@ func quadletServiceName(path string) string {
 			}
 		}
 	}
-	if ext == ".pod" {
-		return stem + "-pod.service"
+	// Quadlet hängt bei allem außer .container die Art an: x.pod → x-pod.service
+	switch ext {
+	case ".pod", ".volume", ".network", ".image", ".build":
+		return stem + "-" + strings.TrimPrefix(ext, ".") + ".service"
 	}
 	return stem + ".service"
 }

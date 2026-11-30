@@ -342,6 +342,8 @@ export interface PodFile {
 	content: string;
 	/** .env — nie ins Git, Inhalt nur auf Wunsch anzeigen */
 	secret: boolean;
+	/** systemd-Dienst, den Quadlet daraus erzeugt (ab Agent 0.9.1) */
+	unit?: string;
 }
 
 export const fetchPodFiles = (baseUrl: string, token: string, pod: string, scope: PodScope = 'user') =>

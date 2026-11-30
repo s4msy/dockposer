@@ -484,6 +484,11 @@
 		{/if}
 
 		{#if selected}
+			{#if current?.unit}
+				<small style="display: block; color: var(--color-text-dim); margin-bottom: var(--space-2);">
+					{t('pod.unitIs')} <code>{current.unit}</code>
+				</small>
+			{/if}
 			{#if secretLocked}
 				<form method="POST" action={`?/loadFile${scopeQ}`} use:enhance={() => async ({ update }) => update({ reset: false })}>
 					<input type="hidden" name="fileName" value={selected} />

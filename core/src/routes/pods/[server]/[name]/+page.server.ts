@@ -58,7 +58,7 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 	const token = decrypt(server.agentTokenEnc);
 
 	let containers: AgentContainer[] = [];
-	let files: { name: string; secret: boolean; content: string | null }[] = [];
+	let files: { name: string; secret: boolean; unit: string | null; content: string | null }[] = [];
 	let path = '';
 	let agentOffline = false;
 	let filesError: string | null = null;
@@ -72,7 +72,7 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 			const res = await fetchPodFiles(server.baseUrl, token, params.name, scope);
 			path = res.path;
 			// .env-Inhalte gehen nicht als Beifang an den Browser — nur auf Anforderung
-			files = res.files.map((f) => ({ name: f.name, secret: f.secret, content: f.secret ? null : f.content }));
+			files = res.files.map((f) => ({ name: f.name, secret: f.secret, unit: f.unit ?? null, content: f.secret ? null : f.content }));
 		} catch (e) {
 			// 404 bei Agent < 0.6: Bearbeiten gibt es dort noch nicht
 			filesError = e instanceof AgentError ? e.message : String(e);

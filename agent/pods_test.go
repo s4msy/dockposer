@@ -139,3 +139,19 @@ func TestReadPodAndServiceNames(t *testing.T) {
 		t.Errorf("listPods = %d Pods, erwartet 1", got)
 	}
 }
+
+func TestQuadletServiceNameKinds(t *testing.T) {
+	dir := t.TempDir()
+	for file, want := range map[string]string{
+		"searxng-web.container": "searxng-web.service",
+		"searxng.pod":           "searxng-pod.service",
+		"data.volume":           "data-volume.service",
+		"net.network":           "net-network.service",
+	} {
+		p := filepath.Join(dir, file)
+		os.WriteFile(p, []byte("[X]\n"), 0o644)
+		if got := quadletServiceName(p); got != want {
+			t.Errorf("%s: %s, erwartet %s", file, got, want)
+		}
+	}
+}

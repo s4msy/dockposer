@@ -48,6 +48,9 @@ type podFile struct {
 	Name    string `json:"name"`
 	Content string `json:"content"`
 	Secret  bool   `json:"secret"` // .env — Inhalt nur bewusst zeigen, nie ins Git
+	// systemd-Dienst, den Quadlet aus der Datei macht (searxng-web.container →
+	// searxng-web.service). Unter diesem Namen kennen ihn systemctl und journalctl.
+	Unit string `json:"unit,omitempty"`
 }
 
 func handlePodFiles(w http.ResponseWriter, r *http.Request) {
@@ -61,7 +64,11 @@ func handlePodFiles(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			continue
 		}
-		files = append(files, podFile{Name: f, Content: string(b), Secret: filepath.Ext(f) == ".env"})
+		pf := podFile{Name: f, Content: string(b), Secret: filepath.Ext(f) == ".env"}
+		if isQuadletUnitFile(f) {
+			pf.Unit = quadletServiceName(filepath.Join(def.Dir, f))
+		}
+		files = append(files, pf)
 	}
 	writeJSON(w, map[string]any{"files": files, "path": def.Dir, "hash": hashPodFiles(def)})
 }

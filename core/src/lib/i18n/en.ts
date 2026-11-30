@@ -190,6 +190,7 @@ export const en: Record<MessageKey, string> = {
 	'newpod.addContainer': 'Container',
 	'newpod.containerName': 'Container name',
 	'newpod.removeContainer': 'Remove container',
+	'pod.unitIs': 'systemd service:',
 	'pod.agentOffline': 'Agent unreachable.',
 	'pod.confirmStop': 'Stop pod “{name}”? All containers of the pod will be stopped.',
 	'pod.noContainers': 'Not started yet.',

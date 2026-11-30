@@ -197,6 +197,7 @@ export const de = {
 	'newpod.addContainer': 'Container',
 	'newpod.containerName': 'Name des Containers',
 	'newpod.removeContainer': 'Container entfernen',
+	'pod.unitIs': 'systemd-Dienst:',
 	'pod.agentOffline': 'Agent nicht erreichbar.',
 	'pod.confirmStop': 'Pod „{name}" stoppen? Alle Container des Pods werden beendet.',
 	'pod.noContainers': 'Noch nicht gestartet.',

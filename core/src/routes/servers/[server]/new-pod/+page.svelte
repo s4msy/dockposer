@@ -22,9 +22,9 @@ PublishPort=127.0.0.1:8080:80
 [Install]
 WantedBy=default.target
 `;
-	const appText = (x: string) => `[Container]
-ContainerName=${x}-app
-Image=docker.io/library/nginx:alpine
+	const containerText = (x: string, svc: string, image: string) => `[Container]
+ContainerName=${x}-${svc || 'NAME'}
+Image=${image}
 Pod=${x}.pod
 AutoUpdate=registry
 
@@ -44,22 +44,52 @@ Restart=always
 WantedBy=default.target
 `;
 
-	type Draft = { file: (x: string) => string; text: (x: string) => string; content: string; touched: boolean };
+	// svc: nur Container im Pod — ihr Kurzname (z. B. valkey) bestimmt Datei- und
+	// Containernamen: <pod>-<svc>.container
+	let nextId = 0;
+	type Draft = {
+		id?: number;
+		svc?: string;
+		image?: string;
+		file: (x: string, svc: string) => string;
+		text: (x: string, svc: string, image: string) => string;
+		content: string;
+		touched: boolean;
+	};
 	let drafts = $state<Draft[]>([]);
+	const containerDraft = (svc: string, image: string): Draft => ({
+		id: nextId++,
+		svc,
+		image,
+		file: (x, s) => `${x}-${s || '…'}.container`,
+		text: containerText,
+		content: containerText(n, svc, image),
+		touched: false
+	});
 	function reset(k: Kind) {
 		drafts =
 			k === 'pod'
 				? [
 						{ file: (x) => `${x}.pod`, text: podText, content: podText(n), touched: false },
-						{ file: (x) => `${x}-app.container`, text: appText, content: appText(n), touched: false }
+						containerDraft('app', 'docker.io/library/nginx:alpine')
 					]
 				: [{ file: (x) => `${x}.container`, text: singleText, content: singleText(n), touched: false }];
 	}
 	reset('pod');
 
 	$effect(() => {
-		for (const d of drafts) if (!d.touched) d.content = d.text(n);
+		for (const d of drafts) if (!d.touched) d.content = d.text(n, d.svc ?? '', d.image ?? '');
 	});
+
+	const SVC_RE = /^[a-z0-9][a-z0-9_.-]*$/;
+	const containers = $derived(drafts.filter((d) => d.svc !== undefined));
+	const svcProblem = $derived(
+		containers.some((d) => !SVC_RE.test(d.svc ?? '')) ||
+			new Set(containers.map((d) => d.svc)).size !== containers.length
+	);
+	function addContainer() {
+		drafts.push(containerDraft('', 'docker.io/library/IMAGE:TAG'));
+	}
 
 	// Rootless (Benutzer) oder rootful (root) — nur zur Wahl, wenn der Agent beides bedient
 	let scope = $state<'user' | 'root'>(form?.scope === 'root' ? 'root' : 'user');
@@ -106,19 +136,45 @@ WantedBy=default.target
 		</label>
 	</fieldset>
 
-	{#each drafts as d, i}
-		<input type="hidden" name="file.{i}.name" value={d.file(n)} />
-		<label for="file{i}"><code>{d.file(n)}</code></label>
+	{#each drafts as d, i (d.id ?? `f${i}`)}
+		<input type="hidden" name="file.{i}.name" value={d.file(n, d.svc ?? '')} />
+		{#if d.svc !== undefined}
+			<div style="display: flex; gap: var(--space-2); align-items: center; margin-bottom: var(--space-1);">
+				<input
+					aria-label={t('newpod.containerName')}
+					placeholder="valkey"
+					autocomplete="off"
+					bind:value={d.svc}
+					style="flex: 1; margin: 0;"
+				/>
+				{#if containers.length > 1}
+					<button
+						type="button"
+						aria-label={t('newpod.removeContainer')}
+						onclick={() => drafts.splice(i, 1)}
+						style="width: auto; min-height: 36px; padding: 0 var(--space-3); background: transparent; color: var(--color-text-dim); border: 1px solid var(--color-border);"
+					>✕</button>
+				{/if}
+			</div>
+		{/if}
+		<label for="file{i}"><code>{d.file(n, d.svc ?? '')}</code></label>
 		<div style="margin-bottom: var(--space-3);">
 			<CodeEditor
 				id="file{i}"
 				name="file.{i}.content"
 				bind:value={() => d.content, (v) => { if (v !== d.content) { d.content = v; d.touched = true; } }}
-				fileName={d.file(n)}
+				fileName={d.file(n, d.svc ?? '')}
 				rows={kind === 'pod' && i === 0 ? 8 : 10}
 			/>
 		</div>
 	{/each}
+	{#if kind === 'pod'}
+		<button
+			type="button"
+			onclick={addContainer}
+			style="margin-bottom: var(--space-3); background: transparent; color: var(--color-primary); border: 1px dashed var(--color-primary);"
+		>+ {t('newpod.addContainer')}</button>
+	{/if}
 
 	{#if data.gitReady[scope]}
 		<label style="display: flex; gap: var(--space-2); align-items: center; font-weight: 400;">
@@ -127,5 +183,5 @@ WantedBy=default.target
 		</label>
 	{/if}
 
-	<button disabled={!name.trim()}>{t('newpod.create')}</button>
+	<button disabled={!name.trim() || svcProblem}>{t('newpod.create')}</button>
 </form>

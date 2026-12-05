@@ -116,6 +116,8 @@ func podPsRows(ctx context.Context, def podDef) ([]psRow, error) {
 
 // Eine Zeile aus `podman auto-update --format json`. Die Doku nennt nur die
 // Template-Namen; ältere Versionen schrieben SystemdUnit statt Unit.
+var containerNameRe = regexp.MustCompile(`\(([^)]+)\)`)
+
 type autoUpdateReport struct {
 	Unit          string `json:"Unit"`
 	SystemdUnit   string `json:"SystemdUnit"`
@@ -200,6 +202,7 @@ func handlePodUpdate(w http.ResponseWriter, r *http.Request) {
 	refs := map[string]string{}
 	units := map[string]string{}
 	var filters []string
+	nameToSvc := map[string]string{}
 	for _, c := range cs {
 		svc := serviceOf(c)
 		policy := c.Labels[autoUpdateLabel]
@@ -217,7 +220,14 @@ func handlePodUpdate(w http.ResponseWriter, r *http.Request) {
 		oldIDs[svc] = c.ImageID
 		refs[svc] = c.Image
 		units[svc] = c.Labels["PODMAN_SYSTEMD_UNIT"]
-		filters = append(filters, "--filter", "label=PODMAN_SYSTEMD_UNIT="+units[svc])
+		// Je Container über die ID filtern: Gleiche Filter-Schlüssel verknüpft
+		// Podman mit ODER — außer bei label, dort gilt UND. Zwei label-Filter
+		// (ein Pod mit zwei Containern) trafen deshalb keinen einzigen Container,
+		// und das Update tat stillschweigend nichts.
+		filters = append(filters, "--filter", "id="+c.ID)
+		if len(c.Names) > 0 {
+			nameToSvc[c.Names[0]] = svc
+		}
 	}
 	if len(filters) == 0 {
 		msg := "Kein Container mit AutoUpdate=registry — in den .container-Dateien ergänzen"
@@ -251,8 +261,25 @@ func handlePodUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	updated := map[string]bool{}
 	var failed, rolledBack []string
+	if runErr == nil && len(reports) == 0 {
+		// Gefiltert, aber nichts erfasst: Das darf nicht als „nichts zu tun" durchgehen
+		msg := "Podman hat keinen der Container erfasst — Update nicht ausgeführt"
+		emit(msg)
+		result("failed", map[string]any{"stage": "config", "reason": msg, "old_digests": oldDigests})
+		return
+	}
 	for _, rep := range reports {
-		svc := strings.TrimSuffix(rep.unit(), ".service")
+		// Container eines Pods meldet Podman mit der Unit des Pods (die er neu
+		// startet) — zugeordnet wird deshalb über den Containernamen.
+		svc := nameToSvc[rep.ContainerName]
+		if svc == "" {
+			if m := containerNameRe.FindStringSubmatch(rep.Container); m != nil {
+				svc = nameToSvc[m[1]]
+			}
+		}
+		if svc == "" {
+			svc = strings.TrimSuffix(rep.unit(), ".service")
+		}
 		status := strings.ToLower(rep.Updated)
 		emit(fmt.Sprintf("  %s: %s", svc, rep.Updated))
 		switch {
@@ -339,6 +366,11 @@ func podRollback(ctx context.Context, def podDef, updated map[string]bool, oldID
 		return
 	}
 	sort.Strings(restart)
+	// Im Pod startet Podman die Pod-Unit neu, nicht den einzelnen Container —
+	// beim Rollback genauso
+	if def.PodUnit != "" {
+		restart = []string{def.PodUnit}
+	}
 	if out, err := def.Scope.run(ctx, "", 3*time.Minute, "systemctl", def.Scope.systemctl(append([]string{"restart"}, restart...)...)...); err != nil {
 		emit("Neustart fehlgeschlagen: " + firstLine(out))
 		result("failed", map[string]any{"stage": "rollback", "reason": reason + " — Neustart beim Rollback fehlgeschlagen", "old_digests": oldDigests})

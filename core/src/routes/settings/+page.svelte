@@ -13,6 +13,8 @@
 	});
 
 	let pushState = $state<'unknown' | 'unsupported' | 'off' | 'on' | 'busy'>('unknown');
+	// Endpoint dieses Browsers — um ihn in der Empfängerliste zu markieren
+	let myEndpoint = $state<string | null>(null);
 	let pushError = $state('');
 
 	function b64ToUint8(base64: string): BufferSource {
@@ -28,7 +30,9 @@
 				return;
 			}
 			const reg = await navigator.serviceWorker.ready;
-			pushState = (await reg.pushManager.getSubscription()) ? 'on' : 'off';
+			const current = await reg.pushManager.getSubscription();
+			myEndpoint = current?.endpoint ?? null;
+			pushState = current ? 'on' : 'off';
 		})();
 	});
 
@@ -300,6 +304,26 @@
 		<button onclick={disablePush} style="background: transparent; color: var(--color-crit); border: 1px solid var(--color-crit);">{tr('settings.pushDisable')}</button>
 	{:else}
 		<button onclick={enablePush} disabled={pushState !== 'off'}>{tr('settings.pushEnable')}</button>
+	{/if}
+
+	{#if data.receivers.length > 0}
+		<ul style="list-style: none; padding: 0; margin: var(--space-3) 0 0;">
+			{#each data.receivers as r (r.id)}
+				<li style="padding: var(--space-2) 0; border-top: 1px solid var(--color-border); display: flex; gap: var(--space-2); align-items: center;">
+					<span style="flex: 1; min-width: 0;">
+						{r.endpoint === myEndpoint ? tr('settings.receiverThis') : tr('settings.receiverOther')}
+						<small style="display: block; color: var(--color-text-dim); overflow-wrap: anywhere;">
+							{tr('settings.receiverSince', { date: new Date(r.createdAt).toLocaleDateString(page.data.locale ?? 'en') })} · {r.service}
+						</small>
+						{#if r.lastError}<small style="display: block; color: var(--color-crit);">{r.lastError}</small>{/if}
+					</span>
+					<form method="POST" action="?/removeReceiver" use:enhance>
+						<input type="hidden" name="id" value={r.id} />
+						<button style="width: auto; min-height: 36px; padding: var(--space-1) var(--space-3); background: transparent; color: var(--color-crit); border: 1px solid var(--color-crit);">{tr('common.remove')}</button>
+					</form>
+				</li>
+			{/each}
+		</ul>
 	{/if}
 
 	{#if data.pushHealth.total > 0}

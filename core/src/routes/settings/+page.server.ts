@@ -65,6 +65,24 @@ export const load: PageServerLoad = async ({ locals }) => {
 		localePref: user.locale,
 		vapidPublicKey,
 		webpushCount: subs.filter((s) => s.transport === 'webpush').length,
+		// Jedes Gerät/jeder Browser einzeln — auch Anmeldungen unter einer alten
+		// Adresse, die sich von dort aus nicht mehr abmelden lassen.
+		receivers: subs
+			.filter((s) => s.transport === 'webpush' && s.endpoint)
+			.map((s) => ({
+				id: s.id,
+				endpoint: s.endpoint!,
+				service: (() => {
+					try {
+						return new URL(s.endpoint!).host;
+					} catch {
+						return '?';
+					}
+				})(),
+				createdAt: s.createdAt,
+				lastSuccessAt: s.lastSuccessAt,
+				lastError: s.lastErrorAt && (!s.lastSuccessAt || s.lastErrorAt > s.lastSuccessAt) ? s.lastError : null
+			})),
 		ntfyTopic: subs.find((s) => s.transport === 'ntfy')?.ntfyTopic ?? '',
 		pushHealth: health,
 		passkeys
@@ -146,6 +164,15 @@ export const actions: Actions = {
 		const { sent, errors } = await sendTestPush(user.id);
 		if (!sent) return fail(502, { testError: errors[0] ?? 'no-recipients' });
 		return { testSent: sent };
+	},
+
+	removeReceiver: async ({ locals, request }) => {
+		const user = requireUser(locals);
+		const id = Number((await request.formData()).get('id'));
+		await db
+			.delete(pushSubscriptions)
+			.where(and(eq(pushSubscriptions.id, id), eq(pushSubscriptions.userId, user.id)));
+		return { receiverRemoved: true };
 	},
 
 	saveNtfy: async ({ locals, request }) => {

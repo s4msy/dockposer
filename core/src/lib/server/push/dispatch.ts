@@ -18,6 +18,41 @@ interface Payload {
 }
 
 /**
+ * ntfy über die JSON-Schnittstelle: Titel und Text dürfen dort beliebiges UTF-8
+ * enthalten. Als HTTP-Header (Title: …) scheiterte schon das ℹ️ im Titel —
+ * Header vertragen nur Latin-1 („Cannot convert argument to a ByteString").
+ * Zugangsdaten in der URL (https://user:pass@host/topic) werden zum
+ * Authorization-Header; fetch lehnt URLs mit Zugangsdaten ab.
+ */
+function publishNtfy(topicUrl: string, payload: Payload) {
+	const url = new URL(topicUrl);
+	const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+	if (url.username || url.password) {
+		const cred = `${decodeURIComponent(url.username)}:${decodeURIComponent(url.password)}`;
+		headers.Authorization = `Basic ${Buffer.from(cred).toString('base64')}`;
+		url.username = '';
+		url.password = '';
+	}
+	const segments = url.pathname.split('/').filter(Boolean);
+	const topic = segments.pop() ?? '';
+	url.pathname = '/' + segments.join('/');
+	const origin = process.env.ORIGIN;
+	return fetch(url.toString(), {
+		method: 'POST',
+		headers,
+		body: JSON.stringify({
+			topic,
+			title: payload.title,
+			message: payload.body,
+			priority: payload.severity === 'critical' ? 4 : 3,
+			tags: [payload.severity === 'critical' ? 'rotating_light' : payload.severity === 'warning' ? 'warning' : 'information_source'],
+			...(origin ? { click: origin } : {})
+		}),
+		signal: AbortSignal.timeout(10_000)
+	});
+}
+
+/**
  * Zustellung an einen Empfänger. Erfolg und Fehler werden festgehalten — das
  * ist die einzige Spur, aus der sich ablesen lässt, ob Alarme überhaupt noch
  * ankommen. Rückgabe: Fehlertext, oder null bei Erfolg.
@@ -31,16 +66,7 @@ async function sendOne(sub: Sub, payload: Payload): Promise<string | null> {
 				{ urgency: payload.severity === 'critical' ? 'high' : 'normal', TTL: 3600 }
 			);
 		} else if (sub.transport === 'ntfy' && sub.ntfyTopic) {
-			const res = await fetch(sub.ntfyTopic, {
-				method: 'POST',
-				headers: {
-					Title: payload.title,
-					Priority: payload.severity === 'critical' ? 'high' : 'default',
-					Tags: payload.severity === 'critical' ? 'rotating_light' : 'warning'
-				},
-				body: payload.body,
-				signal: AbortSignal.timeout(10_000)
-			});
+			const res = await publishNtfy(sub.ntfyTopic, payload);
 			// fetch wirft nur bei Netzwerkfehlern. Ein 403 vom ntfy-Server (falsches
 			// Topic, Auth nötig) galt bisher als Erfolg — genau der stille Ausfall,
 			// um den es hier geht.

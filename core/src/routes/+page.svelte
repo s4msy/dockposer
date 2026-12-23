@@ -1,6 +1,8 @@
 <script lang="ts">
 	import type { PageData } from './$types';
 	import { page } from '$app/state';
+	import { refreshAll } from '$app/navigation';
+	import { updateKey, watchUpdating } from '#lib/updating.ts';
 	import { translator } from '#lib/i18n/index.ts';
 	import type { ServerUsage } from '#lib/updates.ts';
 	let { data }: { data: PageData } = $props();
@@ -45,6 +47,9 @@
 			document.removeEventListener('visibilitychange', load);
 		};
 	});
+
+	const updating = $derived(data.stacks.filter((s) => s.updating).map((s) => updateKey(s.serverId, s.kind, s.name)));
+	$effect(() => watchUpdating(updating, refreshAll));
 
 	const cpu = (n: number) =>
 		n.toLocaleString(locale, { minimumFractionDigits: n < 10 ? 1 : 0, maximumFractionDigits: n < 10 ? 1 : 0 }) + '\u00a0%';
@@ -116,30 +121,36 @@
 			{#each stacksFor(server.id) as stack (stack.id)}
 				{const use = $derived(usage[server.id]?.items[`${stack.kind}:${stack.name}`])}
 				<li style="padding:0; border-top:1px solid var(--color-border);">
-					<a class="row" href="/{stack.kind === 'stack' ? 'stacks' : 'pods'}/{server.id}/{encodeURIComponent(stack.name)}{stack.kind === 'podroot' ? '?scope=root' : ''}">
+					<a class={['row', { updating: stack.updating }]} href="/{stack.kind === 'stack' ? 'stacks' : 'pods'}/{server.id}/{encodeURIComponent(stack.name)}{stack.kind === 'podroot' ? '?scope=root' : ''}">
 						<span class="name">
-							<span class="dot {stack.foreignDirs.length ? 'partial' : stack.state}"></span>
+							<span class="dot {stack.updating ? 'unknown' : stack.foreignDirs.length ? 'partial' : stack.state}"></span>
 							{stack.name}
-							<span class="narrow sr-only">{t(STATE[stack.state])}</span>
+							<span class="narrow sr-only">{stack.updating ? '' : t(STATE[stack.state])}</span>
 							{#if stack.kind === 'pod'}<small class="kind-badge">Podman</small>{:else if stack.kind === 'podroot'}<small class="kind-badge">Podman · root</small>{/if}
 							<span class="narrow">
-								{#if stack.state === 'partial'}
+								{#if stack.updating}
+									<small>{t('overview.updating')}</small>
+								{:else if stack.state === 'partial'}
 									<small>{stack.servicesRunning}/{stack.servicesTotal}</small>
 								{:else if stack.state === 'unhealthy'}
 									<small class="warn">unhealthy</small>
 								{/if}
-								{#if stack.drift}<small class="warn">{t('overview.drift')}</small>{/if}
+								{#if stack.drift && !stack.updating}<small class="warn">{t('overview.drift')}</small>{/if}
 								{#if stack.foreignDirs.length}<small class="warn">{t('overview.foreign')}</small>{/if}
 							</span>
 						</span>
-						{#if stack.updates.length > 0}<small class="narrow warn" style="margin-left:auto;">{stack.updates.length}↑</small>{/if}
+						{#if stack.updates.length > 0 && !stack.updating}<small class="narrow warn" style="margin-left:auto;">{stack.updates.length}↑</small>{/if}
 
+						{#if stack.updating}
+							<span class="wide">{t('overview.updating')}</span>
+						{:else}
 						<span class="wide {stack.foreignDirs.length ? 'warn' : stack.state === 'running' ? '' : stack.state === 'stopped' ? 'crit' : 'warn'}">
 							{t(STATE[stack.state])}
 							{#if stack.foreignDirs.length}· <span title={stack.foreignDirs.join('\n')}>{t('overview.foreign')}</span>{/if}
 							{#if stack.drift}<span class="warn">· {t('overview.drift')}</span>{/if}
 							{#if stack.openAlerts > 0}<span class="crit" title={t('overview.openAlertsTitle')}>· ⚠ {t('overview.openAlerts', { count: stack.openAlerts })}</span>{/if}
 						</span>
+						{/if}
 						<span class="wide num">{stack.servicesRunning}/{stack.servicesTotal}</span>
 						<span class="wide num">{use ? cpu(use.cpu) : loading ? '…' : '–'}</span>
 						<span class="wide num">{use ? size(use.mem) : loading ? '…' : '–'}</span>
@@ -223,6 +234,11 @@
 	.name { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
 	.dot { flex-shrink: 0; }
 	.warn { color: var(--color-warn); }
+	/* Ausgegraut über die Farbe statt Deckkraft — sonst zu wenig Kontrast */
+	.updating, .updating .warn { color: var(--color-text-dim); }
+	.updating .dot { border-style: dashed; animation: turn 3s linear infinite; }
+	@keyframes turn { to { transform: rotate(1turn); } }
+	@media (prefers-reduced-motion: reduce) { .updating .dot { animation: none; } }
 	.crit { color: var(--color-crit); }
 	.dim { color: var(--color-text-dim); }
 	.wide, .cols { display: none; }

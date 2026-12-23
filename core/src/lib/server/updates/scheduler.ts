@@ -9,6 +9,7 @@ import { decrypt } from '#lib/server/crypto.ts';
 import { agentStream, agentBase, fetchAutoUpdateTimer, fetchImages, fetchUnmanaged, foreignDirsOf } from '#lib/server/agents/client.ts';
 import { checkStackUpdates, type UpdateEntry } from './checker';
 import { recordUpdateRun } from './run';
+import { markUpdating } from './running';
 import { syncUpdateAlert, clearUpdateAlert } from './notify';
 
 // Leer, 0 oder Unsinn ergäbe ein Intervall von 0 ms — Dauerfeuer auf die Registries
@@ -19,6 +20,7 @@ const INITIAL_DELAY_MS = 90_000;
 async function runPolicyUpdate(server: typeof servers.$inferSelect, stackName: string, kind: StackKind) {
 	console.log(`[updates] Auto-Update: ${server.name}/${stackName}`);
 	const startedAt = new Date();
+	const finished = markUpdating(server.id, kind, stackName);
 	let buffer = '';
 	try {
 		const res = await agentStream(
@@ -37,7 +39,7 @@ async function runPolicyUpdate(server: typeof servers.$inferSelect, stackName: s
 	} catch (e) {
 		buffer += `\nevent-los abgebrochen: ${e}`;
 	}
-	await recordUpdateRun(server.id, stackName, 'policy', buffer, startedAt, kind);
+	await recordUpdateRun(server.id, stackName, 'policy', buffer, startedAt, kind).finally(finished);
 	// Nach dem Lauf frisch prüfen, damit der Feed stimmt
 	const after = await checkStackUpdates(server, stackName, kind).catch(() => null);
 	if (after) await syncUpdateAlert(server.id, stackName, after, 'auto', false).catch(() => {});

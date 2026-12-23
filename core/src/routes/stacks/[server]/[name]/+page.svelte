@@ -6,6 +6,7 @@
 	import { translator } from '#lib/i18n/index.ts';
 	import CodeEditor from '#lib/components/CodeEditor.svelte';
 	import UpdatesCard from '#lib/components/UpdatesCard.svelte';
+	import { updateKey, watchUpdating } from '#lib/updating.ts';
 	import UpdateHistory from '#lib/components/UpdateHistory.svelte';
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 	const t = $derived(translator(page.data.locale ?? 'en'));
@@ -26,6 +27,9 @@
 		outputEl?.scrollTo(0, outputEl.scrollHeight);
 	};
 	let busy = $state<string | null>(null);
+	// Auch ein Update, das woanders gestartet wurde (Automatik, Handy), sperrt die Knöpfe
+	const locked = $derived(!!busy || data.updating);
+	$effect(() => (data.updating && !busy ? watchUpdating([updateKey(data.server.id, 'stack', data.name)], refreshAll) : undefined));
 	let logSource = $state<{ container: string; abort: AbortController } | null>(null);
 	// svelte-ignore state_referenced_locally — Entwurf: Nachladen darf Getipptes nicht überschreiben
 	let editorContent = $state(data.compose?.content ?? '');
@@ -170,7 +174,7 @@
 	}
 
 	async function runAction(action: string) {
-		if (busy) return;
+		if (locked) return;
 		busy = action;
 		output = [];
 		pushLine(action === 'adopt' ? '$ docker compose up -d --force-recreate' : `$ docker compose ${action}`, 'cmd');
@@ -299,7 +303,7 @@
 		<strong>{t('stack.foreignTitle', { dir: data.foreignDirs.join(', ') })}</strong>
 		{#if data.adopt?.ok}
 			<p style="margin: var(--space-1) 0 var(--space-2);">{t('stack.adoptSame')}</p>
-			<button disabled={!!busy} onclick={() => confirm(t('stack.adoptConfirm', { name: data.name })) && runAction('adopt')}>{t('stack.adopt')}</button>
+			<button disabled={locked} onclick={() => confirm(t('stack.adoptConfirm', { name: data.name })) && runAction('adopt')}>{t('stack.adopt')}</button>
 		{:else}
 			<p style="margin: var(--space-1) 0 0;">{t('stack.foreignHint')}</p>
 			{#if data.adopt?.reasons.length}
@@ -394,11 +398,15 @@
 	</div>
 {/if}
 
+{#if data.updating && !busy}
+	<p role="status" style="color: var(--color-text-dim);">{t('stack.updating')}</p>
+{/if}
+
 <div class="card" style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: var(--space-2);">
-	<button disabled={!!busy || data.agentOffline || data.foreignDirs.length > 0} onclick={() => runAction('up')}>up -d</button>
-	<button disabled={!!busy || data.agentOffline} onclick={() => runAction('restart')}>restart</button>
+	<button disabled={locked || data.agentOffline || data.foreignDirs.length > 0} onclick={() => runAction('up')}>up -d</button>
+	<button disabled={locked || data.agentOffline} onclick={() => runAction('restart')}>restart</button>
 	<button
-		disabled={!!busy || data.agentOffline || data.foreignDirs.length > 0}
+		disabled={locked || data.agentOffline || data.foreignDirs.length > 0}
 		style="background: transparent; color: var(--color-crit); border: 1px solid var(--color-crit);"
 		onclick={() => confirm(t('stack.confirmDown', { name: data.name })) && runAction('down')}
 	>down</button>
@@ -414,7 +422,7 @@
 			: t('stack.noHealthchecksSome', { services: withoutHealthcheck.join(', ') })
 		: null}
 	agentOffline={data.agentOffline}
-	busy={!!busy || data.foreignDirs.length > 0}
+	busy={locked || data.foreignDirs.length > 0}
 	onRun={() => runAction('update')}
 	policy={data.updatePolicy}
 	checkError={form?.checkError ?? null}

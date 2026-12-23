@@ -181,6 +181,8 @@ export const en: Record<MessageKey, string> = {
 	'overview.upToDate': 'up to date',
 	'overview.notChecked': 'not checked',
 	'overview.auto': 'automatic',
+	'overview.updating': 'Updating …',
+	'stack.updating': 'An update is in progress. The buttons unlock when it is done.',
 	'overview.moreUpdates': '+{count}',
 	'overview.rolledBack': 'rolled back',
 	'overview.updateFailed': 'failed',

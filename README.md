@@ -194,6 +194,8 @@ Agents hold no state beyond their config file. If an agent dies, everything keep
 
 Bug reports and focused pull requests are welcome. Before proposing a feature, please check the "deliberately does not do" list above — the scope limit is the point, not an oversight.
 
+`./test.sh` runs everything that has to pass before a change ships: Go vet and tests, type and accessibility checks, unit tests, and end-to-end tests against a mocked agent in a real browser. It needs Go, Node 26 and Chromium (`cd core && npm ci && npx playwright install chromium`, or point `CHROME_PATH` at an installed one). `DOCKPOSER_TEST_DOCKER=1 ./test.sh` additionally tests the agent against your local Docker, using only containers named `dockposer-test-*`.
+
 ---
 
 ## License

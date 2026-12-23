@@ -8,6 +8,7 @@ import { agentStream, agentBase, AgentError } from '#lib/server/agents/client.ts
 import { isPodKind, type StackKind } from '#lib/updates.ts';
 import { engine } from '#lib/server/alerts/engine.ts';
 import { recordUpdateRun } from '#lib/server/updates/run.ts';
+import { markUpdating } from '#lib/server/updates/running.ts';
 import { checkStackUpdates } from '#lib/server/updates/checker.ts';
 import { syncUpdateAlert } from '#lib/server/updates/notify.ts';
 
@@ -43,6 +44,7 @@ export const POST: RequestHandler = async ({ locals, params, url }) => {
 			// `event: result` mehr ankam, wurde ein erfolgreiches Update als fehlgeschlagen
 			// verbucht (Push: „Update-Lauf ohne Ergebnis abgebrochen").
 			const startedAt = new Date();
+			const finished = markUpdating(server.id, kind, params.stack);
 			const decoder = new TextDecoder();
 			const reader = upstream.body!.getReader();
 			let buffer = '';
@@ -92,6 +94,7 @@ export const POST: RequestHandler = async ({ locals, params, url }) => {
 					await recordUpdateRun(server.id, params.stack, 'manual', buffer, startedAt, kind).catch((e) =>
 						console.error('[updates] Aufzeichnung fehlgeschlagen:', e)
 					);
+					finished();
 					// Frisch nachprüfen: Der Feed stimmt sofort, und eine offene
 					// „Update verfügbar"-Meldung verschwindet, statt bis zum nächsten
 					// Prüflauf (Default 6 h) im Alert-Center stehen zu bleiben.

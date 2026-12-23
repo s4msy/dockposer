@@ -7,6 +7,7 @@
 	import { translator } from '#lib/i18n/index.ts';
 	import CodeEditor from '#lib/components/CodeEditor.svelte';
 	import UpdatesCard from '#lib/components/UpdatesCard.svelte';
+	import { updateKey, watchUpdating } from '#lib/updating.ts';
 	import UpdateHistory from '#lib/components/UpdateHistory.svelte';
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 	const t = $derived(translator(page.data.locale ?? 'en'));
@@ -23,6 +24,9 @@
 	let output = $state<{ text: string; cls: string }[]>([]);
 	let outputEl = $state<HTMLElement | null>(null);
 	let busy = $state<string | null>(null);
+	// Auch ein Update, das woanders gestartet wurde (Automatik, Handy), sperrt die Knöpfe
+	const locked = $derived(!!busy || data.updating);
+	$effect(() => (data.updating && !busy ? watchUpdating([updateKey(data.server.id, data.kind, data.name)], refreshAll) : undefined));
 	let logSource = $state<{ container: string; abort: AbortController } | null>(null);
 	// svelte-ignore state_referenced_locally — Startwert, danach aktualisiert das Polling
 	let containers = $state(data.containers);
@@ -62,7 +66,7 @@
 	}
 
 	async function runAction(action: 'start' | 'stop' | 'restart' | 'update') {
-		if (busy) return;
+		if (locked) return;
 		busy = action;
 		output = [];
 		pushLine(
@@ -324,11 +328,15 @@
 	<div class="alert-error" role="alert">{t('pod.agentOffline')}</div>
 {/if}
 
+{#if data.updating && !busy}
+	<p role="status" style="color: var(--color-text-dim);">{t('stack.updating')}</p>
+{/if}
+
 <div class="card" style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: var(--space-2);">
-	<button disabled={!!busy || data.agentOffline} onclick={() => runAction('start')}>start</button>
-	<button disabled={!!busy || data.agentOffline} onclick={() => runAction('restart')}>restart</button>
+	<button disabled={locked || data.agentOffline} onclick={() => runAction('start')}>start</button>
+	<button disabled={locked || data.agentOffline} onclick={() => runAction('restart')}>restart</button>
 	<button
-		disabled={!!busy || data.agentOffline}
+		disabled={locked || data.agentOffline}
 		style="background: transparent; color: var(--color-crit); border: 1px solid var(--color-crit);"
 		onclick={() => confirm(t('pod.confirmStop', { name: data.name })) && runAction('stop')}
 	>stop</button>
@@ -388,7 +396,7 @@
 		? t('stack.noHealthchecksSome', { services: containers.filter((c) => c.State === 'running' && !c.Health).map((c) => c.Service).join(', ') })
 		: null}
 	agentOffline={data.agentOffline}
-	busy={!!busy}
+	busy={locked}
 	onRun={() => runAction('update')}
 	policy="manual"
 	checkError={form && 'checkError' in form ? (form.checkError ?? null) : null}

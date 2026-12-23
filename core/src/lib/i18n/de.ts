@@ -188,6 +188,8 @@ export const de = {
 	'overview.upToDate': 'aktuell',
 	'overview.notChecked': 'nicht geprüft',
 	'overview.auto': 'automatisch',
+	'overview.updating': 'Update läuft …',
+	'stack.updating': 'Gerade läuft ein Update. Danach sind die Knöpfe wieder frei.',
 	'overview.moreUpdates': '+{count}',
 	'overview.rolledBack': 'zurückgerollt',
 	'overview.updateFailed': 'fehlgeschlagen',

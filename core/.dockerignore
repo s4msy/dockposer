@@ -4,3 +4,6 @@ data/
 node_modules/
 .svelte-kit/
 build/
+tests/
+test-results/
+playwright.config.js

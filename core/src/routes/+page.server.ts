@@ -7,6 +7,7 @@ import type { UpdateEntry } from '#lib/updates.ts';
 import { alerts, servers as serversTable, updateRuns } from '#lib/server/db/schema.ts';
 import { syncAll } from '#lib/server/agents/sync.ts';
 import { fetchUnmanaged, foreignDirsOf } from '#lib/server/agents/client.ts';
+import { isUpdating } from '#lib/server/updates/running.ts';
 import { decrypt } from '#lib/server/crypto.ts';
 
 export const load: PageServerLoad = async ({ locals }) => {
@@ -82,6 +83,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 			name: s.name,
 			kind: s.kind,
 			state: s.state,
+			updating: isUpdating(s.serverId, s.kind, s.name),
 			drift: s.drift,
 			servicesRunning: s.servicesRunning,
 			servicesTotal: s.servicesTotal,
@@ -139,7 +141,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 
 	const hiddenPerServer: Record<number, number> = {};
 	const visibleStacks = stacksWithMeta.filter((s) => {
-		if (!hideStopped || s.state !== 'stopped') return true;
+		if (!hideStopped || s.state !== 'stopped' || s.updating) return true;
 		if (troubled.has(s.id)) return true; // Problemfälle bleiben sichtbar
 		hiddenPerServer[s.serverId] = (hiddenPerServer[s.serverId] ?? 0) + 1;
 		return false;

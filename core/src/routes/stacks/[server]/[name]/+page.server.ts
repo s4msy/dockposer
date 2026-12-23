@@ -5,6 +5,7 @@ import { servers, stacks } from '#lib/server/db/schema.ts';
 import { and, eq } from 'drizzle-orm';
 import { requireUser } from '#lib/server/guards.ts';
 import { translator } from '#lib/i18n/index.ts';
+import { isUpdating } from '#lib/server/updates/running.ts';
 import { decrypt } from '#lib/server/crypto.ts';
 import { fetchCompose, fetchStackPs, putCompose, deleteStack, fetchEditableFiles, fetchFile, putFile, fetchDriftDebug, deletePin, fetchAdoptPlan, fetchUnmanaged, foreignDirsOf, AgentError } from '#lib/server/agents/client.ts';
 import { checkStackUpdates } from '#lib/server/updates/checker.ts';
@@ -44,6 +45,7 @@ export const load: PageServerLoad = async ({ locals, params }) => {
 			server: { id: server.id, name: server.name, sshUrl: server.sshUrl },
 			stack: stack ?? null,
 			name: params.name,
+			updating: isUpdating(server.id, 'stack', params.name),
 			compose,
 			containers,
 			editableFiles: editable.files,
@@ -64,6 +66,7 @@ export const load: PageServerLoad = async ({ locals, params }) => {
 			server: { id: server.id, name: server.name, sshUrl: server.sshUrl },
 			stack: stack ?? null,
 			name: params.name,
+			updating: isUpdating(server.id, 'stack', params.name),
 			compose: null,
 			containers: [],
 			editableFiles: [],

@@ -5,6 +5,7 @@ import { db } from '#lib/server/db/index.ts';
 import { servers, stacks } from '#lib/server/db/schema.ts';
 import { and, eq } from 'drizzle-orm';
 import { requireUser } from '#lib/server/guards.ts';
+import { isUpdating } from '#lib/server/updates/running.ts';
 import { decrypt } from '#lib/server/crypto.ts';
 import { translator } from '#lib/i18n/index.ts';
 import {
@@ -95,6 +96,7 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 	return {
 		server: { id: server.id, name: server.name, sshUrl: server.sshUrl, podmanVersion: server.podmanVersion },
 		name: params.name,
+		updating: isUpdating(server.id, kindOf(scope), params.name),
 		scope,
 		kind: kindOf(scope),
 		state: pod.state,

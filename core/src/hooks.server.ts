@@ -37,11 +37,16 @@ export const handle: Handle = async ({ event, resolve }) => {
 	const theme = event.locals.user?.theme ?? 'system';
 	// Theme serverseitig ins HTML schreiben — sonst blitzt beim Laden die
 	// Standardpalette auf, bevor die Einstellung greift.
-	return resolve(event, {
+	const response = await resolve(event, {
 		transformPageChunk: ({ html }) =>
 			html
 				.replace('%dockposer.theme%', theme)
 				.replace('%dockposer.lang%', event.locals.locale)
 				.replace('%dockposer.metatheme%', META_COLORS[theme] ?? '#1a1614')
 	});
+	// Kein Einbetten in fremde Seiten (Clickjacking); die CSP steht in vite.config.ts
+	response.headers.set('X-Frame-Options', 'DENY');
+	response.headers.set('X-Content-Type-Options', 'nosniff');
+	response.headers.set('Referrer-Policy', 'same-origin');
+	return response;
 };

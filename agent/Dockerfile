@@ -1,4 +1,5 @@
-FROM golang:1.22-alpine AS builder
+# Ohne feste Nebenversion: jeder Neubau (--pull) bekommt die aktuellen Sicherheitskorrekturen der Go-Bibliothek
+FROM golang:1-alpine AS builder
 WORKDIR /src
 COPY go.mod *.go ./
 RUN CGO_ENABLED=0 go build -ldflags="-s -w" -o /dockposer-agent .

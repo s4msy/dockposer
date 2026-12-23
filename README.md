@@ -27,7 +27,7 @@ Dockposer fills the gap: **Compose only, multi-server through tiny agents, genui
 
 ### What it deliberately does not do
 
-No web terminal (it links to your native SSH client via `ssh://` instead), no registry browser, no volume explorer, no network management, no Kubernetes, no Swarm, no rootful Podman, no building images from Git, no multi-tenant RBAC.
+No web terminal (it links to your native SSH client via `ssh://` instead), no registry browser, no volume explorer, no network management, no Kubernetes, no Swarm, no building images from Git, no multi-tenant RBAC.
 
 Feature bloat is the documented cause of death for half the competition. Anything not on the list above needs a very good reason.
 
@@ -121,13 +121,13 @@ For every other server: register it in the UI first (leave the token field empty
 
 ```sh
 curl -fsSL <RAW-BASE>/agent/install.sh | sudo sh -s -- \
-  --base <RAW-BASE> \
+  --base <RAW-BASE> --from-source \
   --token <TOKEN-FROM-THE-UI> \
   --user <docker-user> \
   --listen <interface-ip>:8720
 ```
 
-`<RAW-BASE>` is your repository's raw URL up to `…/raw/branch/main`. The installer is idempotent — run it again to update the agent binary.
+`<RAW-BASE>` is your repository's raw URL up to `…/raw/branch/main`. `--from-source` builds the agent on the server and needs Go there. The installer is idempotent — run it again to update the agent binary.
 
 For Podman pods add `--pods` (default path `~/.config/containers/systemd`, override with `--pods-path`). For rootful pods in `/etc/containers/systemd` add `--pods-rootful`; the agent then runs as root and still serves the rootless pods of `--user`. On a host without Docker add `--no-docker` as well — the agent then manages pods only.
 
@@ -164,10 +164,12 @@ Agents hold no state beyond their config file. If an agent dies, everything keep
 
 ## Security
 
-- Second factor required: TOTP or WebAuthn/passkeys. A passkey replaces password and TOTP — device possession plus biometrics are already two factors
+- Second factor: TOTP or WebAuthn/passkeys — optional, but strongly recommended before you register servers. A passkey replaces password and TOTP — device possession plus biometrics are already two factors
 - Sessions are signed cookies backed by a database table, so they can be revoked
 - Agent tokens, TOTP secrets, registry credentials and Git remotes are encrypted at rest (AES-256-GCM) with `ENCRYPTION_KEY`
-- Rate limiting on login and TOTP endpoints
+- Rate limiting on login and TOTP endpoints. Behind a reverse proxy, set `ADDRESS_HEADER` (see `.env.example`) so the limit counts per client instead of for everyone together
+- With `--pods-rootful` the agent runs as root. Files in the rootless Quadlet folder are still accessed with that user's own file permissions
+- The core talks to agents over plain HTTP unless you give it an `https://` URL — use a VPN (WireGuard) or TLS between machines, otherwise the token travels unencrypted
 - The agent only exposes files you allow-list, only directly inside stack folders, and rejects path traversal
 - Agents should bind to a VPN or LAN interface and be firewalled to the core's address. They are not designed to face the public internet unauthenticated
 - Dockposer never manages credentials on your servers: `docker login` for private registries and SSH deploy keys for Git pushes stay yours

@@ -8,6 +8,8 @@ COPY package.json package-lock.json ./
 RUN npm ci
 COPY . .
 RUN npm run build
+# Build-Werkzeuge gehören nicht ins laufende Image
+RUN npm prune --omit=dev
 
 FROM node:22-alpine AS runner
 WORKDIR /app

@@ -3,7 +3,7 @@ import { fail, redirect } from '@sveltejs/kit';
 import { db } from '#lib/server/db/index.ts';
 import { users } from '#lib/server/db/schema.ts';
 import { eq } from 'drizzle-orm';
-import { createSession, rateLimit, verifyPassword, verifyTotp } from '#lib/server/auth.ts';
+import { createSession, rateLimit, verifyLogin, verifyTotp } from '#lib/server/auth.ts';
 import { translator } from '#lib/i18n/index.ts';
 
 export const load: PageServerLoad = async ({ locals }) => {
@@ -26,7 +26,7 @@ export const actions: Actions = {
 		const totpCode = String(form.get('totp') ?? '').trim();
 
 		const [user] = await db.select().from(users).where(eq(users.username, username));
-		if (!user || !(await verifyPassword(password, user.passwordHash))) {
+		if (!(await verifyLogin(password, user?.passwordHash)) || !user) {
 			return fail(400, { error: t('login.failed'), username });
 		}
 		if (user.totpEnabled && user.totpSecret) {

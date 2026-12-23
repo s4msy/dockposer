@@ -59,17 +59,19 @@ func handlePodFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	files := []podFile{}
-	for _, f := range def.Files {
-		b, err := os.ReadFile(filepath.Join(def.Dir, f))
-		if err != nil {
-			continue
+	def.Scope.fs(func() {
+		for _, f := range def.Files {
+			b, err := os.ReadFile(filepath.Join(def.Dir, f))
+			if err != nil {
+				continue
+			}
+			pf := podFile{Name: f, Content: string(b), Secret: filepath.Ext(f) == ".env"}
+			if isQuadletUnitFile(f) {
+				pf.Unit = quadletServiceName(filepath.Join(def.Dir, f))
+			}
+			files = append(files, pf)
 		}
-		pf := podFile{Name: f, Content: string(b), Secret: filepath.Ext(f) == ".env"}
-		if isQuadletUnitFile(f) {
-			pf.Unit = quadletServiceName(filepath.Join(def.Dir, f))
-		}
-		files = append(files, pf)
-	}
+	})
 	writeJSON(w, map[string]any{"files": files, "path": def.Dir, "hash": hashPodFiles(def)})
 }
 
@@ -135,25 +137,37 @@ func validatePod(ctx context.Context, sc *podScope, name string, files map[strin
 
 	// Alle anderen Quadlet-Dateien mitnehmen (Unterordner und lose Dateien im
 	// Pods-Pfad), damit Verweise zwischen Pods aufgelöst werden.
-	entries, _ := os.ReadDir(sc.Dir)
-	for _, e := range entries {
-		src := filepath.Join(sc.Dir, e.Name())
-		if !e.IsDir() {
-			if isQuadletUnitFile(e.Name()) {
-				copyFile(src, filepath.Join(tmp, e.Name()))
+	// Gelesen wird mit den Rechten des Benutzers, geschrieben (nach tmp) nicht.
+	others := map[string][]byte{} // Pfad relativ zum Pods-Ordner → Inhalt
+	sc.fs(func() {
+		entries, _ := os.ReadDir(sc.Dir)
+		for _, e := range entries {
+			if !e.IsDir() {
+				if isQuadletUnitFile(e.Name()) {
+					if b, err := os.ReadFile(filepath.Join(sc.Dir, e.Name())); err == nil {
+						others[e.Name()] = b
+					}
+				}
+				continue
 			}
-			continue
-		}
-		if e.Name() == name || strings.HasPrefix(e.Name(), ".") {
-			continue
-		}
-		sub, _ := os.ReadDir(src)
-		for _, f := range sub {
-			if !f.IsDir() && isQuadletUnitFile(f.Name()) {
-				os.MkdirAll(filepath.Join(tmp, e.Name()), 0o755)
-				copyFile(filepath.Join(src, f.Name()), filepath.Join(tmp, e.Name(), f.Name()))
+			if e.Name() == name || strings.HasPrefix(e.Name(), ".") {
+				continue
+			}
+			sub, _ := os.ReadDir(filepath.Join(sc.Dir, e.Name()))
+			for _, f := range sub {
+				if !f.IsDir() && isQuadletUnitFile(f.Name()) {
+					rel := filepath.Join(e.Name(), f.Name())
+					if b, err := os.ReadFile(filepath.Join(sc.Dir, rel)); err == nil {
+						others[rel] = b
+					}
+				}
 			}
 		}
+	})
+	for rel, b := range others {
+		dst := filepath.Join(tmp, rel)
+		os.MkdirAll(filepath.Dir(dst), 0o755)
+		os.WriteFile(dst, b, 0o644)
 	}
 	candidate := filepath.Join(tmp, name)
 	os.MkdirAll(candidate, 0o755)
@@ -247,12 +261,6 @@ func validatePodChange(ctx context.Context, sc *podScope, name string, before, a
 	return next, nil
 }
 
-func copyFile(src, dst string) {
-	if b, err := os.ReadFile(src); err == nil {
-		os.WriteFile(dst, b, 0o644)
-	}
-}
-
 // Dienstnamen dürfen über alle Pods hinweg nur einmal vorkommen — sonst gewinnt
 // bei systemd stillschweigend eine Datei, und die andere ist wirkungslos.
 func duplicateUnits(sc *podScope, name string, files map[string][]byte) []string {
@@ -319,7 +327,10 @@ func tryLockPod(w http.ResponseWriter, sc *podScope, name string) (func(), bool)
 
 // Atomar schreiben und Modus/Eigentümer einer bestehenden Datei übernehmen.
 func writeAtomic(sc *podScope, path string, content []byte, defaultPerm os.FileMode) error {
-	perm := defaultPerm
+	return sc.fsErr(func() error { return replaceFile(path, content, defaultPerm) })
+}
+
+func replaceFile(path string, content []byte, perm os.FileMode) error {
 	uid, gid := -1, -1
 	if st, err := os.Stat(path); err == nil {
 		perm = st.Mode().Perm()
@@ -327,17 +338,29 @@ func writeAtomic(sc *podScope, path string, content []byte, defaultPerm os.FileM
 			uid, gid = int(sys.Uid), int(sys.Gid)
 		}
 	}
-	tmp := filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+".dockposer-tmp")
-	if err := os.WriteFile(tmp, content, perm); err != nil {
+	// CreateTemp: zufälliger Name und O_EXCL — folgt keinem untergeschobenen Link
+	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*.dockposer-tmp")
+	if err != nil {
 		return err
 	}
-	os.Chmod(tmp, perm)
-	if uid >= 0 {
-		os.Chown(tmp, uid, gid)
-	} else {
-		sc.own(tmp) // neue Datei: dem Pod-Benutzer, nicht root
+	tmp := f.Name()
+	_, err = f.Write(content)
+	if err == nil && uid >= 0 {
+		f.Chown(uid, gid) // gelingt nur root; sonst gehört die Datei ohnehin uns
 	}
-	return os.Rename(tmp, path)
+	if err == nil {
+		err = f.Chmod(perm)
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp, path)
+	}
+	if err != nil {
+		os.Remove(tmp)
+	}
+	return err
 }
 
 func daemonReload(ctx context.Context, sc *podScope) string {
@@ -389,11 +412,13 @@ func finishPodChange(w http.ResponseWriter, r *http.Request, sc *podScope, name 
 
 func currentPodFiles(def podDef) map[string][]byte {
 	files := map[string][]byte{}
-	for _, f := range def.Files {
-		if b, err := os.ReadFile(filepath.Join(def.Dir, f)); err == nil {
-			files[f] = b
+	def.Scope.fs(func() {
+		for _, f := range def.Files {
+			if b, err := os.ReadFile(filepath.Join(def.Dir, f)); err == nil {
+				files[f] = b
+			}
 		}
-	}
+	})
 	return files
 }
 
@@ -495,7 +520,7 @@ func handlePodFileDelete(w http.ResponseWriter, r *http.Request) {
 	if rejectInvalid(w, val, nil) {
 		return
 	}
-	if err := os.Remove(filepath.Join(def.Dir, file)); err != nil {
+	if err := def.Scope.fsErr(func() error { return os.Remove(filepath.Join(def.Dir, file)) }); err != nil {
 		httpErr(w, 500, "nicht löschbar: "+err.Error())
 		return
 	}
@@ -558,18 +583,17 @@ func handlePodCreate(w http.ResponseWriter, r *http.Request) {
 	if rejectInvalid(w, val, duplicateUnits(sc, req.Name, files)) {
 		return
 	}
-	if err := os.Mkdir(dir, 0o755); err != nil {
+	if err := sc.fsErr(func() error { return os.Mkdir(dir, 0o755) }); err != nil {
 		httpErr(w, 500, "Ordner nicht anlegbar: "+err.Error())
 		return
 	}
-	sc.own(dir)
 	for f, c := range files {
 		perm := os.FileMode(0o644)
 		if filepath.Ext(f) == ".env" {
 			perm = 0o600
 		}
 		if err := writeAtomic(sc, filepath.Join(dir, f), c, perm); err != nil {
-			os.RemoveAll(dir)
+			sc.fsErr(func() error { return os.RemoveAll(dir) })
 			httpErr(w, 500, "nicht schreibbar: "+err.Error())
 			return
 		}
@@ -600,7 +624,7 @@ func handlePodDelete(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, 400, "ungültiger Pfad")
 		return
 	}
-	if err := os.RemoveAll(abs); err != nil {
+	if err := def.Scope.fsErr(func() error { return os.RemoveAll(abs) }); err != nil {
 		httpErr(w, 500, "Ordner nicht löschbar: "+err.Error())
 		return
 	}

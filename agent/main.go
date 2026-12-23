@@ -31,7 +31,7 @@ import (
 	"time"
 )
 
-const version = "0.9.2"
+const version = "0.9.3"
 
 var (
 	token      string
@@ -58,7 +58,7 @@ func main() {
 		listen = "127.0.0.1:8720"
 	}
 	// Ein reiner Podman-Host braucht keinen Stacks-Ordner — dann ist Docker aus.
-	if token == "" || (stacksDir == "" && os.Getenv("DOCKPOSER_PODS") == "") {
+	if token == "" || (stacksDir == "" && os.Getenv("DOCKPOSER_PODS") == "" && os.Getenv("DOCKPOSER_PODS_ROOT") == "") {
 		log.Fatal("DOCKPOSER_TOKEN und DOCKPOSER_STACKS (bzw. DOCKPOSER_PODS) müssen gesetzt sein")
 	}
 	if stacksDir != "" {
@@ -134,7 +134,10 @@ func main() {
 	}
 	log.Printf("dockposer-agent v%s · stacks=%s · pods=%s · listen=%s · editierbar=%s",
 		version, stacksLog, pods, listen, strings.Join(editablePatterns, ","))
-	log.Fatal(http.ListenAndServe(listen, auth(mux)))
+	// Zeitlimit nur für die Kopfzeilen und Leerlauf: Logs, Ereignisse und
+	// Updates laufen beliebig lange und dürfen nicht abgeschnitten werden.
+	srv := &http.Server{Addr: listen, Handler: auth(mux), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
+	log.Fatal(srv.ListenAndServe())
 }
 
 // ── Middleware ──────────────────────────────────────────────────────────

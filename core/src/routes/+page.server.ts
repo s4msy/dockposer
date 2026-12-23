@@ -1,4 +1,5 @@
 import type { PageServerLoad } from './$types';
+import { publicServer } from '#lib/server/agents/public.ts';
 import { requireUser } from '#lib/server/guards.ts';
 import { db } from '#lib/server/db/index.ts';
 import { and, desc, gte, inArray, isNull, ne } from 'drizzle-orm';
@@ -107,7 +108,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 	const push = await pushHealth();
 
 	return {
-		servers,
+		servers: servers.map(publicServer),
 		stacks: visibleStacks,
 		unmanaged,
 		hiddenPerServer,

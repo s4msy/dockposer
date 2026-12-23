@@ -60,11 +60,11 @@ const defaultPodsGitignore = `# Von Dockposer angelegt.
 .*.dockposer-tmp
 `
 
-// Git im Quadlet-Pfad eines Benutzers läuft als dieser Benutzer — als root
+// Git läuft als der Benutzer, dem der Ordner gehört — als root
 // verweigerte Git das Repo („dubious ownership") und legte root-eigene
 // Objekte in sein Home.
 func gitRun(ctx context.Context, root string, args ...string) (string, error) {
-	if sc := scopeByDir(root); sc != nil {
+	if sc := repoScope(root); sc != nil {
 		return sc.run(ctx, root, 30*time.Second, "git", args...)
 	}
 	return run(ctx, root, 30*time.Second, "git", args...)
@@ -122,9 +122,11 @@ func handleGitStatus(w http.ResponseWriter, r *http.Request) {
 	if out, err := gitRun(r.Context(), root, "status", "--porcelain"); err == nil {
 		resp["dirty_files"] = len(nonEmptyLines(out))
 	}
-	if data, err := os.ReadFile(filepath.Join(root, ".gitignore")); err == nil {
-		resp["gitignore"] = string(data)
-	}
+	repoScope(root).fs(func() {
+		if data, err := os.ReadFile(filepath.Join(root, ".gitignore")); err == nil {
+			resp["gitignore"] = string(data)
+		}
+	})
 	writeJSON(w, resp)
 }
 
@@ -163,8 +165,7 @@ func handleGitInit(w http.ResponseWriter, r *http.Request) {
 	_, ignoreErr := os.Stat(ignorePath)
 	wroteIgnore := false
 	if req.WriteGitignore && (ignoreErr != nil || req.OverwriteIgnore) {
-		err := os.WriteFile(ignorePath, []byte(defaultIgnore), 0o644)
-		scopeByDir(root).own(ignorePath)
+		err := repoScope(root).fsErr(func() error { return os.WriteFile(ignorePath, []byte(defaultIgnore), 0o644) })
 		if err != nil {
 			httpErr(w, 500, ".gitignore nicht schreibbar: "+err.Error())
 			return
@@ -210,8 +211,7 @@ func gitCommitIn(ctx context.Context, root, name, message string) (bool, error) 
 		if scopeByDir(root) != nil {
 			ign = defaultPodsGitignore
 		}
-		os.WriteFile(ignorePath, []byte(ign), 0o644)
-		scopeByDir(root).own(ignorePath)
+		repoScope(root).fsErr(func() error { return os.WriteFile(ignorePath, []byte(ign), 0o644) })
 		gitRun(ctx, root, "add", "--", ".gitignore")
 	}
 
@@ -233,9 +233,9 @@ func gitCommitIn(ctx context.Context, root, name, message string) (bool, error) 
 	// Best-Effort-Push, asynchron — hakeliges Netz darf das Speichern nie blockieren.
 	if remotes, err := gitRun(ctx, root, "remote"); err == nil && strings.Contains(remotes, "origin") {
 		go func() {
-			pushCtx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+			pushCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
-			if out, err := run(pushCtx, root, 45*time.Second, "git", "push", "origin", "HEAD"); err != nil {
+			if out, err := gitRun(pushCtx, root, "push", "origin", "HEAD"); err != nil {
 				log.Printf("[git] Push fehlgeschlagen: %s", strings.TrimSpace(out))
 			}
 		}()

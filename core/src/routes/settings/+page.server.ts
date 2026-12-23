@@ -5,7 +5,7 @@ import { db } from '#lib/server/db/index.ts';
 import { users } from '#lib/server/db/schema.ts';
 import { eq } from 'drizzle-orm';
 import { requireUser } from '#lib/server/guards.ts';
-import { generateTotpSecret, verifyTotp, verifyPassword } from '#lib/server/auth.ts';
+import { generateTotpSecret, rateLimit, verifyTotp, verifyPassword } from '#lib/server/auth.ts';
 import { translator } from '#lib/i18n/index.ts';
 import { alertRules, pushSubscriptions, webauthnCredentials } from '#lib/server/db/schema.ts';
 import { and } from 'drizzle-orm';
@@ -93,6 +93,11 @@ export const actions: Actions = {
 	// Schritt 1: Secret erzeugen (enabled bleibt false bis zur Bestätigung)
 	totpStart: async ({ locals }) => {
 		const user = requireUser(locals);
+		// Aktives TOTP ersetzt man nur über „deaktivieren" (mit Passwort) — sonst
+		// ließe sich der zweite Faktor hier ohne Passwort abschalten.
+		if (user.totpEnabled) {
+			return fail(400, { totpError: translator(locals.locale)('settings.totpConfirmPassword') });
+		}
 		const { encrypted, otpauthUrl } = generateTotpSecret(user.username);
 		await db.update(users).set({ totpSecret: encrypted, totpEnabled: false }).where(eq(users.id, user.id));
 		const qrDataUrl = await QRCode.toDataURL(otpauthUrl, { width: 240, margin: 1 });
@@ -194,6 +199,9 @@ export const actions: Actions = {
 	// Deaktivieren nur mit Passwort
 	totpDisable: async ({ locals, request }) => {
 		const user = requireUser(locals);
+		if (!rateLimit(`password:${user.id}`)) {
+			return fail(429, { totpError: translator(locals.locale)('login.rateLimited') });
+		}
 		const password = String((await request.formData()).get('password') ?? '');
 		const [row] = await db.select().from(users).where(eq(users.id, user.id));
 		if (!row || !(await verifyPassword(password, row.passwordHash))) {

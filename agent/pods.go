@@ -179,15 +179,6 @@ func (sc *podScope) systemctlCmd() string {
 	return "systemctl --user"
 }
 
-// Neue Dateien und Ordner dem Benutzer geben, wenn der Agent als root für ihn
-// schreibt — sonst gehörten sie root, und Podman/Git des Benutzers kämen nicht
-// heran.
-func (sc *podScope) own(path string) {
-	if sc != nil && sc.asUser {
-		os.Lchown(path, sc.uid, sc.gid)
-	}
-}
-
 func initPods() {
 	if os.Geteuid() != 0 {
 		// Klassisch: Agent läuft als der Pod-Benutzer
@@ -255,11 +246,10 @@ func addScope(sc *podScope) {
 		}
 		return
 	}
-	if err := os.MkdirAll(sc.Dir, 0o755); err != nil {
+	if err := sc.fsErr(func() error { return os.MkdirAll(sc.Dir, 0o755) }); err != nil {
 		sc.Problem = "Pods-Ordner nicht anlegbar: " + err.Error()
 		return
 	}
-	sc.own(sc.Dir)
 	sc.Enabled = true
 	podsEnabled = true
 	if podmanVersion == "" {
@@ -330,7 +320,12 @@ func quadletServiceName(path string) string {
 	return stem + ".service"
 }
 
-func readPod(sc *podScope, name string) (podDef, bool) {
+func readPod(sc *podScope, name string) (def podDef, ok bool) {
+	sc.fs(func() { def, ok = readPodFiles(sc, name) })
+	return def, ok
+}
+
+func readPodFiles(sc *podScope, name string) (podDef, bool) {
 	if sc == nil || !nameRe.MatchString(name) {
 		return podDef{}, false
 	}
@@ -364,7 +359,12 @@ func readPod(sc *podScope, name string) (podDef, bool) {
 	return def, true
 }
 
-func listPods(sc *podScope) []podDef {
+func listPods(sc *podScope) (pods []podDef) {
+	sc.fs(func() { pods = listPodFiles(sc) })
+	return pods
+}
+
+func listPodFiles(sc *podScope) []podDef {
 	if sc == nil {
 		return nil
 	}
@@ -377,7 +377,7 @@ func listPods(sc *podScope) []podDef {
 		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
 			continue
 		}
-		if def, ok := readPod(sc, e.Name()); ok {
+		if def, ok := readPodFiles(sc, e.Name()); ok {
 			pods = append(pods, def)
 		}
 	}
@@ -396,7 +396,12 @@ func unitIndex(sc *podScope) map[string]string {
 }
 
 // Hash über alle Quadlet-Dateien — Gegenstück zum compose_hash der Stacks.
-func hashPodFiles(def podDef) string {
+func hashPodFiles(def podDef) (hash string) {
+	def.Scope.fs(func() { hash = hashFiles(def) })
+	return hash
+}
+
+func hashFiles(def podDef) string {
 	h := sha256.New()
 	for _, f := range def.Files {
 		b, err := os.ReadFile(filepath.Join(def.Dir, f))

@@ -4,6 +4,7 @@ import { randomBytes } from 'crypto';
 import { db } from '#lib/server/db/index.ts';
 import { servers } from '#lib/server/db/schema.ts';
 import { eq } from 'drizzle-orm';
+import { publicServer } from '#lib/server/agents/public.ts';
 import { requireUser } from '#lib/server/guards.ts';
 import { translator, type Translator } from '#lib/i18n/index.ts';
 import { checkHealth, fetchPruneInfo, runPrune, AgentError } from '#lib/server/agents/client.ts';
@@ -34,7 +35,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 	// Die Zeitzone gehört sichtbar dazu: Das tägliche Fenster wird in der Zeit des
 	// Core-Containers ausgewertet, und die ist ohne TZ-Variable UTC. Wer 06:00
 	// einträgt und Berlin meint, soll das hier sofort sehen.
-	return { servers: list, timeZone: localZone };
+	return { servers: list.map(publicServer), timeZone: localZone };
 };
 
 export const actions: Actions = {

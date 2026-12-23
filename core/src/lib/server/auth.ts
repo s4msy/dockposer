@@ -4,7 +4,7 @@ import { createHash, randomBytes } from 'crypto';
 import * as OTPAuth from 'otpauth';
 import { db } from './db';
 import { sessions, users } from './db/schema';
-import { and, eq, gt } from 'drizzle-orm';
+import { and, eq, gt, lt } from 'drizzle-orm';
 import { decrypt, encrypt } from './crypto';
 import type { Cookies } from '@sveltejs/kit';
 
@@ -23,10 +23,19 @@ const sha256 = (v: string) => createHash('sha256').update(v).digest('hex');
 export const hashPassword = (pw: string) => bcrypt.hash(pw, 12);
 export const verifyPassword = (pw: string, hash: string) => bcrypt.compare(pw, hash);
 
+// Unbekannter Benutzer: trotzdem einmal rechnen. Sonst verrät die Antwortzeit,
+// welche Benutzernamen es gibt.
+let dummyHash: Promise<string> | undefined;
+export async function verifyLogin(pw: string, hash: string | undefined): Promise<boolean> {
+	const ok = await verifyPassword(pw, hash ?? (await (dummyHash ??= hashPassword(randomBytes(16).toString('hex')))));
+	return hash !== undefined && ok;
+}
+
 // ── Session ──
 export async function createSession(cookies: Cookies, userId: number, meta: { userAgent?: string; ip?: string }) {
 	const token = randomBytes(32).toString('hex');
 	const expiresAt = new Date(Date.now() + SESSION_DAYS * 86400_000);
+	await db.delete(sessions).where(lt(sessions.expiresAt, new Date()));
 	await db.insert(sessions).values({
 		userId,
 		tokenHash: sha256(token),
@@ -111,6 +120,7 @@ export function verifyTotp(encryptedSecret: string, code: string): boolean {
 const buckets = new Map<string, { count: number; resetAt: number }>();
 export function rateLimit(key: string, max = 10, windowMs = 60_000): boolean {
 	const now = Date.now();
+	if (buckets.size > 1000) for (const [k, v] of buckets) if (now > v.resetAt) buckets.delete(k);
 	const b = buckets.get(key);
 	if (!b || now > b.resetAt) {
 		buckets.set(key, { count: 1, resetAt: now + windowMs });

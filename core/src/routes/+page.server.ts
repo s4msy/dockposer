@@ -62,10 +62,15 @@ export const load: PageServerLoad = async ({ locals }) => {
 
 	const stacksWithMeta = stacks.map((s) => {
 		let updates: { service: string; from?: string; to?: string }[] = [];
+		// Pods: Der Timer aktualisiert nur Container mit AutoUpdate=
+		let noAuto = 0;
+		let checkedServices = 0;
 		try {
 			const entries: UpdateEntry[] = s.updatesJson ? JSON.parse(s.updatesJson) : [];
+			checkedServices = entries.length;
+			noAuto = entries.filter((e) => e.noAutoUpdate).length;
 			updates = entries
-				.filter((e) => e.status === 'update')
+				.filter((e) => e.status === 'update' || e.status === 'noauto')
 				.map((e) => ({ service: e.service, from: e.oldMeta?.version, to: e.newMeta?.version }));
 		} catch {
 			/* alter/kaputter Cache-Eintrag — kein Badge */
@@ -80,7 +85,8 @@ export const load: PageServerLoad = async ({ locals }) => {
 			drift: s.drift,
 			servicesRunning: s.servicesRunning,
 			servicesTotal: s.servicesTotal,
-			updatePolicy: s.updatePolicy,
+			automatic: s.updatePolicy !== 'manual' && (s.kind === 'stack' || noAuto < checkedServices),
+			noAuto: noAuto > 0,
 			checked: !!s.lastUpdateCheck,
 			updates,
 			lastRun: run?.finishedAt ? { at: run.finishedAt, result: run.result } : null,

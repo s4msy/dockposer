@@ -3,6 +3,7 @@
 import { db } from '#lib/server/db/index.ts';
 import { servers, stacks } from '#lib/server/db/schema.ts';
 import { eq } from 'drizzle-orm';
+import { mirrorPodTimer } from './podtimer';
 import { isPodKind, podScopeOf, type StackKind } from '#lib/updates.ts';
 import { decrypt } from '#lib/server/crypto.ts';
 import { agentStream, agentBase, fetchAutoUpdateTimer, fetchImages, fetchUnmanaged, foreignDirsOf } from '#lib/server/agents/client.ts';
@@ -85,7 +86,10 @@ async function checkAll() {
 		const timerOn = async (kind: StackKind) => {
 			if (podTimer[kind] === undefined) {
 				podTimer[kind] = await fetchAutoUpdateTimer(server.baseUrl, decrypt(server.agentTokenEnc), podScopeOf(kind))
-					.then((t) => t.enabled)
+					.then(async (t) => {
+						await mirrorPodTimer(server.id, kind, t.enabled);
+						return t.enabled;
+					})
 					.catch(() => false);
 			}
 			return podTimer[kind]!;

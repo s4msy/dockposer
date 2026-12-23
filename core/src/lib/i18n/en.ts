@@ -192,6 +192,7 @@ export const en: Record<MessageKey, string> = {
 	'stack.adopt': 'Move here',
 	'stack.adoptSame': 'Data, images and configuration are the same.',
 	'stack.adoptConfirm': 'Move "{name}" here? Its containers restart once.',
+	'overview.noAutoUpdate': 'AutoUpdate missing',
 	'overview.newPod': '+ Pod',
 	'newpod.title': 'New pod',
 	'newpod.nameLabel': 'Name',

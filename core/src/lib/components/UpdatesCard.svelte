@@ -82,6 +82,8 @@
 							</small>
 						{:else if u.status === 'noauto'}
 							<small style="display: block; color: var(--color-warn);">{t('pod.noAutoUpdate')}</small>
+						{:else if u.status === 'current' && u.noAutoUpdate}
+							<small style="display: block; color: var(--color-text-dim);">{t('pod.noAutoUpdate')}</small>
 						{:else if u.status === 'unknown'}
 							<small style="display: block; color: var(--color-text-dim);">
 								{#if u.authRequired && u.host}

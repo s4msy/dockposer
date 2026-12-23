@@ -23,6 +23,8 @@ export interface UpdateEntry {
 	 * AutoUpdate= — `podman auto-update` würde ihn nicht anfassen.
 	 */
 	status: 'update' | 'current' | 'unknown' | 'pinned' | 'noauto';
+	/** Nur bei Pods: AutoUpdate= fehlt — auch wenn gerade kein Update ansteht. */
+	noAutoUpdate?: boolean;
 	/**
 	 * Nur bei 'pinned': Der Tag zeigt inzwischen auf ein anderes Image.
 	 * Rein informativ — anwendbar ist das nur durch Ändern der compose.yaml.

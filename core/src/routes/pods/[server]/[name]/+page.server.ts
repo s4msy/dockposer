@@ -1,3 +1,4 @@
+import { mirrorPodTimer } from '#lib/server/updates/podtimer.ts';
 import type { Actions, PageServerLoad } from './$types';
 import { error, fail, redirect } from '@sveltejs/kit';
 import { db } from '#lib/server/db/index.ts';
@@ -82,6 +83,7 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 	// Automatische Updates laufen bei Podman über den systemd-Timer des Servers
 	let timer: AutoUpdateTimer | null = null;
 	if (!agentOffline) timer = await fetchAutoUpdateTimer(server.baseUrl, token, scope).catch(() => null);
+	if (timer) await mirrorPodTimer(server.id, scope === 'root' ? 'podroot' : 'pod', timer.enabled);
 
 	let updates: UpdateEntry[] = [];
 	try {
@@ -133,6 +135,7 @@ export const actions: Actions = {
 		const enabled = (await request.formData()).get('enabled') === '1';
 		try {
 			await setAutoUpdateTimer(server.baseUrl, decrypt(server.agentTokenEnc), enabled, scope);
+			await mirrorPodTimer(server.id, scope === 'root' ? 'podroot' : 'pod', enabled);
 			return { timerSaved: true };
 		} catch (e) {
 			return fail(502, { checkError: e instanceof AgentError ? e.message : t('stack.unknownError') });

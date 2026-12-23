@@ -157,7 +157,11 @@ export async function checkStackUpdates(
 		// Ohne AutoUpdate= fasst `podman auto-update` den Container nicht an —
 		// ein Update wäre nicht anwendbar, also auch nicht als solches melden.
 		const policy = new Map(images.map((i) => [i.service, i.auto_update ?? '']));
-		for (const e of entries) if (e.status === 'update' && !policy.get(e.service)) e.status = 'noauto';
+		for (const e of entries) {
+			if (e.status === 'pinned' || policy.get(e.service)) continue;
+			e.noAutoUpdate = true;
+			if (e.status === 'update') e.status = 'noauto';
+		}
 	}
 	await db
 		.update(stacks)

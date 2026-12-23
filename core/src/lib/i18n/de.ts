@@ -199,6 +199,7 @@ export const de = {
 	'stack.adopt': 'Hierher übernehmen',
 	'stack.adoptSame': 'Daten, Images und Konfiguration sind gleich.',
 	'stack.adoptConfirm': '„{name}" übernehmen? Die Container starten dabei einmal neu.',
+	'overview.noAutoUpdate': 'AutoUpdate fehlt',
 	'overview.newPod': '+ Pod',
 	'newpod.title': 'Neuer Pod',
 	'newpod.nameLabel': 'Name',

@@ -150,7 +150,8 @@
 							{:else}
 								<span class="dim">{t(stack.checked ? 'overview.upToDate' : 'overview.notChecked')}</span>
 							{/if}
-							{#if stack.updatePolicy !== 'manual' && !stack.foreignDirs.length}<span class="dim">· {t('overview.auto')}</span>{/if}
+							{#if stack.automatic && !stack.foreignDirs.length}<span class="dim">· {t('overview.auto')}</span>{/if}
+							{#if stack.noAuto}<span class={stack.updates.length ? 'warn' : 'dim'}>· {t('overview.noAutoUpdate')}</span>{/if}
 						</span>
 						<span class="wide dim">
 							{#if stack.lastRun}

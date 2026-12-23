@@ -36,17 +36,19 @@ export async function syncUpdateAlert(
 	notify: boolean
 ) {
 	// 'pinned' zählt nicht: Ein Digest-Pin ist eine Entscheidung, kein Rückstand.
-	const applicable = entries.filter((e) => e.status === 'update');
+	// 'noauto' schon: Ohne AutoUpdate= holt niemand das Update ab — auch der Timer nicht.
+	const applicable = entries.filter((e) => e.status === 'update' || e.status === 'noauto');
 	if (!applicable.length) {
 		await engine.updateNoLongerPending(serverId, stackName);
 		return;
 	}
 	// Auto-Stacks melden sich nach dem Lauf selbst („Update erfolgreich").
-	if (!notify || policy !== 'manual') return;
+	const waiting = policy === 'manual' ? applicable : applicable.filter((e) => e.status === 'noauto');
+	if (!notify || !waiting.length) return;
 	await engine.updateAvailable(
 		serverId,
 		stackName,
-		applicable.map((e) => e.service),
-		digestKey(applicable)
+		waiting.map((e) => e.service),
+		digestKey(waiting)
 	);
 }

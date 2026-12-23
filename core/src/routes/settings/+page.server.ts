@@ -2,11 +2,12 @@ import type { Actions, PageServerLoad } from './$types';
 import { fail } from '@sveltejs/kit';
 import QRCode from 'qrcode';
 import { db } from '#lib/server/db/index.ts';
-import { users } from '#lib/server/db/schema.ts';
-import { eq } from 'drizzle-orm';
+import { sessions, users } from '#lib/server/db/schema.ts';
+import { desc, eq, gt } from 'drizzle-orm';
 import { requireUser } from '#lib/server/guards.ts';
-import { generateTotpSecret, rateLimit, verifyTotp, verifyPassword } from '#lib/server/auth.ts';
+import { confirmPassword, generateTotpSecret, hashPassword, revokeSessions, verifyTotp } from '#lib/server/auth.ts';
 import { translator } from '#lib/i18n/index.ts';
+import { deviceLabel } from '#lib/useragent.ts';
 import { alertRules, pushSubscriptions, webauthnCredentials } from '#lib/server/db/schema.ts';
 import { and } from 'drizzle-orm';
 
@@ -56,8 +57,20 @@ export const load: PageServerLoad = async ({ locals }) => {
 		})
 		.from(webauthnCredentials)
 		.where(eq(webauthnCredentials.userId, user.id));
+	const sessionRows = await db
+		.select({ id: sessions.id, userAgent: sessions.userAgent, ip: sessions.ip, createdAt: sessions.createdAt })
+		.from(sessions)
+		.where(and(eq(sessions.userId, user.id), gt(sessions.expiresAt, new Date())))
+		.orderBy(desc(sessions.createdAt));
 	return {
 		username: user.username,
+		sessions: sessionRows.map((s) => ({
+			id: s.id,
+			device: deviceLabel(s.userAgent),
+			ip: s.ip,
+			createdAt: s.createdAt,
+			current: s.id === user.sessionId
+		})),
 		totpEnabled: user.totpEnabled,
 		hideStoppedStacks: user.hideStoppedStacks,
 		theme: user.theme,
@@ -113,6 +126,34 @@ export const actions: Actions = {
 		await db.update(users).set({ totpEnabled: true }).where(eq(users.id, user.id));
 		return { totpDone: true };
 	},
+
+	// Neues Passwort beendet alle anderen Sitzungen — wer es ändert, weil jemand
+	// Zugriff hatte, erwartet genau das.
+	changePassword: async ({ locals, request }) => {
+		const user = requireUser(locals);
+		const t = translator(locals.locale);
+		const form = await request.formData();
+		const next = String(form.get('newPassword') ?? '');
+		if (next.length < 12) return fail(400, { passwordError: t('setup.passwordShort') });
+		const problem = await confirmPassword(user.id, String(form.get('password') ?? ''));
+		if (problem) return fail(400, { passwordError: t(problem) });
+		await db.update(users).set({ passwordHash: await hashPassword(next) }).where(eq(users.id, user.id));
+		await revokeSessions(user.id, { except: user.sessionId });
+		return { passwordChanged: true };
+	},
+
+	revokeSession: async ({ locals, request }) => {
+		const user = requireUser(locals);
+		await revokeSessions(user.id, { only: Number((await request.formData()).get('id')) });
+		return { sessionsRevoked: true };
+	},
+
+	revokeOthers: async ({ locals }) => {
+		const user = requireUser(locals);
+		await revokeSessions(user.id, { except: user.sessionId });
+		return { sessionsRevoked: true };
+	},
+
 	toggleRule: async ({ locals, request }) => {
 		requireUser(locals);
 		const id = Number((await request.formData()).get('id'));
@@ -154,7 +195,10 @@ export const actions: Actions = {
 
 	removePasskey: async ({ locals, request }) => {
 		const user = requireUser(locals);
-		const id = Number((await request.formData()).get('id'));
+		const form = await request.formData();
+		const id = Number(form.get('id'));
+		const problem = await confirmPassword(user.id, String(form.get('password') ?? ''));
+		if (problem) return fail(400, { passkeyError: translator(locals.locale)(problem) });
 		await db.delete(webauthnCredentials).where(and(
 			eq(webauthnCredentials.id, id),
 			eq(webauthnCredentials.userId, user.id)
@@ -199,14 +243,9 @@ export const actions: Actions = {
 	// Deaktivieren nur mit Passwort
 	totpDisable: async ({ locals, request }) => {
 		const user = requireUser(locals);
-		if (!rateLimit(`password:${user.id}`)) {
-			return fail(429, { totpError: translator(locals.locale)('login.rateLimited') });
-		}
 		const password = String((await request.formData()).get('password') ?? '');
-		const [row] = await db.select().from(users).where(eq(users.id, user.id));
-		if (!row || !(await verifyPassword(password, row.passwordHash))) {
-			return fail(400, { totpError: translator(locals.locale)('settings.wrongPassword') });
-		}
+		const problem = await confirmPassword(user.id, password);
+		if (problem) return fail(400, { totpError: translator(locals.locale)(problem) });
 		await db.update(users).set({ totpEnabled: false, totpSecret: null }).where(eq(users.id, user.id));
 		return { totpDisabled: true };
 	}

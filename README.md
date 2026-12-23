@@ -19,6 +19,7 @@ Dockposer fills the gap: **Compose only, multi-server through tiny agents, genui
 - **Manage stacks** — start, stop, restart, edit `compose.yaml` with validation before writing, create and delete stacks
 - **Alerting with Web Push** — crash loops, unexpected exits, OOM kills, failing health checks, agents going offline, Docker daemon restarts and outages, low disk space. Delivered to your phone via Web Push (no third-party service required) or ntfy
 - **Updates with automatic rollback** — checks registries for new image digests, updates on request or on a schedule, watches a stabilisation window and rolls back to the previous digests if containers fail to come up healthy
+- **Desktop table** — on wide screens each stack shows containers, CPU, RAM, pending versions and its last update in one row; on phones it stays a compact list
 - **Live status** — per-stack state, per-service health and resource usage, streamed logs and command output
 - **Config editing** — `.env` and other allow-listed files (e.g. `Caddyfile`) directly in the UI
 - **Optional Git backend** — every change committed to a repo in the stacks folder, with a sensible `.gitignore` that keeps volumes and secrets out
@@ -165,7 +166,9 @@ Agents hold no state beyond their config file. If an agent dies, everything keep
 ## Security
 
 - Second factor: TOTP or WebAuthn/passkeys — optional, but strongly recommended before you register servers. A passkey replaces password and TOTP — device possession plus biometrics are already two factors
-- Sessions are signed cookies backed by a database table, so they can be revoked
+- Sessions are signed cookies backed by a database table. The settings list all signed-in devices and sign them out individually or all at once; changing the password signs out all other devices
+- Adding or removing passkeys, disabling TOTP and changing the password all require the current password
+- The core runs as an unprivileged user (uid 1000) and loads nothing from third-party servers — fonts are bundled
 - Agent tokens, TOTP secrets, registry credentials and Git remotes are encrypted at rest (AES-256-GCM) with `ENCRYPTION_KEY`
 - Rate limiting on login and TOTP endpoints. Behind a reverse proxy, set `ADDRESS_HEADER` (see `.env.example`) so the limit counts per client instead of for everyone together
 - With `--pods-rootful` the agent runs as root. Files in the rootless Quadlet folder are still accessed with that user's own file permissions

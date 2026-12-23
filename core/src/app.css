@@ -1,11 +1,13 @@
 /* Dockposer Design-System — Atkinson Hyperlegible, warme Töne, kein SaaS-Grau */
-@import url('https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&display=swap');
+/* Schriften kommen aus npm (@fontsource-variable) und werden selbst ausgeliefert,
+   eingebunden in routes/+layout.svelte */
 
 /* ── Design-Tokens ─────────────────────────────────────────────────────
    Themes setzen nur Farben. Abstände, Radien und Typografie sind global.
    Alle Paletten wurden auf WCAG-AA-Kontrast geprüft. */
 :root {
-	--font: 'Atkinson Hyperlegible', system-ui, sans-serif;
+	--font: 'Atkinson Hyperlegible Next Variable', system-ui, sans-serif;
+	--font-mono: 'Atkinson Hyperlegible Mono Variable', ui-monospace, monospace;
 	--space-1: 0.25rem;
 	--space-2: 0.5rem;
 	--space-3: 0.75rem;
@@ -13,7 +15,7 @@
 	--space-6: 1.5rem;
 	--radius: 10px;
 	--content-narrow: 820px;
-	--content-wide: 1240px;
+	--content-wide: 1440px;
 }
 
 /* Dockposer hell — warme Töne, kein SaaS-Grau (Standard) */
@@ -174,6 +176,8 @@ main {
 /* Übersicht darf den Platz nutzen; Formularseiten bleiben lesefreundlich schmal */
 main.wide { max-width: var(--content-wide); }
 
+code, kbd, pre { font-family: var(--font-mono); font-size: 0.95em; }
+
 h1 { font-size: 1.4rem; margin: var(--space-4) 0 var(--space-2); }
 a { color: var(--color-primary); }
 
@@ -255,7 +259,7 @@ label { display: block; margin-bottom: var(--space-1); color: var(--color-text-d
 	border-radius: var(--radius);
 	padding: var(--space-3) var(--space-4);
 	margin-bottom: var(--space-3);
-	font-family: ui-monospace, 'Cascadia Mono', 'JetBrains Mono', monospace;
+	font-family: var(--font-mono);
 	font-size: 0.8rem;
 	line-height: 1.5;
 	max-height: 45dvh;
@@ -284,9 +288,10 @@ label { display: block; margin-bottom: var(--space-1); color: var(--color-text-d
 	break-inside: avoid;
 	margin-bottom: var(--space-3) !important;
 }
-@media (min-width: 720px) {
+@media (min-width: 720px) and (max-width: 999px) {
 	.server-grid { columns: 340px; }
 }
+/* Ab 1000px eine Karte pro Zeile: die Stacks werden zur Tabelle (routes/+page.svelte) */
 /* Der Kopf hat schon eine Unterkante — die erste Zeile braucht keine zweite */
 .server-grid ul > li:first-child { border-top: none !important; }
 

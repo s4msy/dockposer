@@ -1,4 +1,7 @@
 <script lang="ts">
+	import '@fontsource-variable/atkinson-hyperlegible-next/wght.css';
+	import '@fontsource-variable/atkinson-hyperlegible-next/wght-italic.css';
+	import '@fontsource-variable/atkinson-hyperlegible-mono/wght.css';
 	import '../app.css';
 	import { page } from '$app/state';
 	import { translator } from '#lib/i18n/index.ts';

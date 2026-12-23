@@ -329,7 +329,7 @@
 					<dt style="color: var(--color-text-dim);">{t('stack.driftReason')}</dt><dd style="margin: 0;">{d.reason}</dd>
 				</dl>
 
-				<table style="width: 100%; border-collapse: collapse; font-family: ui-monospace, monospace; font-size: 0.75rem;">
+				<table style="width: 100%; border-collapse: collapse; font-family: var(--font-mono); font-size: 0.75rem;">
 					<thead>
 						<tr style="text-align: left; color: var(--color-text-dim);">
 							<th style="padding: var(--space-1) 0;">Service</th>

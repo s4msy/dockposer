@@ -1,0 +1,6 @@
+# Nichts davon gehört in den Build: Daten und Geheimnisse, lokale Ergebnisse
+data/
+.env
+node_modules/
+.svelte-kit/
+build/

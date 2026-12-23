@@ -159,6 +159,13 @@ export interface AgentStat {
 export const fetchStats = (baseUrl: string, token: string) =>
 	agentFetch<AgentStat[]>(baseUrl, token, '/v1/stats', {}, 25_000);
 
+/** Verbrauch je Stack/Pod, ab Agent 0.9.4. Dauert ~2 s, weil Docker misst. */
+export const fetchUsage = (baseUrl: string, token: string) =>
+	agentFetch<{
+		items: { name: string; scope?: 'user' | 'root'; cpu: number; mem: number }[];
+		disk?: { free: number; total: number };
+	}>(baseUrl, token, '/v1/usage', {}, 25_000);
+
 export const createStack = (baseUrl: string, token: string, name: string, content: string) =>
 	agentFetch<{ name: string; hash: string }>(baseUrl, token, '/v1/stacks', {
 		method: 'POST',

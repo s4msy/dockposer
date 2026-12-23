@@ -13,6 +13,7 @@ RUN npm prune --omit=dev
 
 FROM node:22-alpine AS runner
 WORKDIR /app
+RUN apk add --no-cache su-exec   # entrypoint.sh gibt root-Rechte ab
 COPY --from=builder /app/build ./build
 COPY --from=builder /app/drizzle ./drizzle
 COPY --from=builder /app/node_modules ./node_modules

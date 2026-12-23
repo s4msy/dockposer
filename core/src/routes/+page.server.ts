@@ -2,7 +2,8 @@ import type { PageServerLoad } from './$types';
 import { publicServer } from '#lib/server/agents/public.ts';
 import { requireUser } from '#lib/server/guards.ts';
 import { db } from '#lib/server/db/index.ts';
-import { and, desc, gte, inArray, isNull, ne } from 'drizzle-orm';
+import { and, count, gte, inArray, isNull, max, ne } from 'drizzle-orm';
+import type { UpdateEntry } from '#lib/updates.ts';
 import { alerts, servers as serversTable, updateRuns } from '#lib/server/db/schema.ts';
 import { syncAll } from '#lib/server/agents/sync.ts';
 import { fetchUnmanaged } from '#lib/server/agents/client.ts';
@@ -33,15 +34,58 @@ export const load: PageServerLoad = async ({ locals }) => {
 	// Nach dem Sync frisch aus dem Cache lesen
 	const servers = await db.query.servers.findMany({ orderBy: (s, { asc }) => [asc(s.name)] });
 	const stacks = await db.query.stacks.findMany({ orderBy: (s, { asc }) => [asc(s.name)] });
+
+	// Jüngster Update-Lauf je Stack
+	const latest = db.select({ id: max(updateRuns.id) }).from(updateRuns).groupBy(updateRuns.stackId);
+	const lastRuns = new Map(
+		(
+			await db
+				.select({
+					stackId: updateRuns.stackId,
+					result: updateRuns.result,
+					startedAt: updateRuns.startedAt,
+					finishedAt: updateRuns.finishedAt
+				})
+				.from(updateRuns)
+				.where(inArray(updateRuns.id, latest))
+		).map((r) => [r.stackId, r])
+	);
+	const openAlerts = new Map(
+		(
+			await db
+				.select({ stackId: alerts.stackId, n: count() })
+				.from(alerts)
+				.where(and(isNull(alerts.resolvedAt), isNull(alerts.acknowledgedAt), ne(alerts.severity, 'info')))
+				.groupBy(alerts.stackId)
+		).map((r) => [r.stackId, r.n])
+	);
+
 	const stacksWithMeta = stacks.map((s) => {
-		let updatesCount = 0;
+		let updates: { service: string; from?: string; to?: string }[] = [];
 		try {
-			const entries: { status: string }[] = s.updatesJson ? JSON.parse(s.updatesJson) : [];
-			updatesCount = entries.filter((e) => e.status === 'update').length;
+			const entries: UpdateEntry[] = s.updatesJson ? JSON.parse(s.updatesJson) : [];
+			updates = entries
+				.filter((e) => e.status === 'update')
+				.map((e) => ({ service: e.service, from: e.oldMeta?.version, to: e.newMeta?.version }));
 		} catch {
 			/* alter/kaputter Cache-Eintrag — kein Badge */
 		}
-		return { ...s, updatesCount };
+		const run = lastRuns.get(s.id);
+		return {
+			id: s.id,
+			serverId: s.serverId,
+			name: s.name,
+			kind: s.kind,
+			state: s.state,
+			drift: s.drift,
+			servicesRunning: s.servicesRunning,
+			servicesTotal: s.servicesTotal,
+			updatePolicy: s.updatePolicy,
+			checked: !!s.lastUpdateCheck,
+			updates,
+			lastRun: run?.finishedAt ? { at: run.finishedAt, result: run.result } : null,
+			openAlerts: openAlerts.get(s.id) ?? 0
+		};
 	});
 
 	// Optional: Stacks ausblenden, von denen nichts läuft (Ordner vorhanden,
@@ -62,15 +106,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 		const stackIds = stacksWithMeta.map((s) => s.id);
 		if (stackIds.length > 0) {
 			// a) jüngster Update-Lauf ging schief und liegt nicht lange zurück
-			const runs = await db
-				.select({ stackId: updateRuns.stackId, result: updateRuns.result, startedAt: updateRuns.startedAt })
-				.from(updateRuns)
-				.where(inArray(updateRuns.stackId, stackIds))
-				.orderBy(desc(updateRuns.startedAt));
-			const seen = new Set<number>();
-			for (const run of runs) {
-				if (seen.has(run.stackId)) continue; // nur der jüngste Lauf zählt
-				seen.add(run.stackId);
+			for (const run of lastRuns.values()) {
 				if (run.result !== 'success' && run.startedAt >= since) troubled.add(run.stackId);
 			}
 			// b) offener, noch nicht quittierter Alert aus den letzten Tagen.

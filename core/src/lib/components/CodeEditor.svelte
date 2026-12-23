@@ -78,7 +78,7 @@
 		margin: 0;
 		padding: var(--space-3);
 		border: 0;
-		font-family: ui-monospace, 'Cascadia Mono', 'JetBrains Mono', monospace;
+		font-family: var(--font-mono);
 		font-size: 0.85rem;
 		line-height: 1.5;
 		tab-size: 2;

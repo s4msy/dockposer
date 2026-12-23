@@ -7,12 +7,16 @@ export default defineConfig({
 	plugins: [
 		sveltekit({
 			preprocess: vitePreprocess(),
-			// Skripte nur aus der Anwendung selbst (Kit ergänzt Nonces). Styles sind
-			// nicht eingeschränkt: die Seiten nutzen style-Attribute.
+			// Alles nur aus der Anwendung selbst — sie lädt nichts von fremden Servern.
+			// Kit ergänzt Nonces für Skripte; style-Attribute brauchen unsafe-inline.
 			csp: {
 				mode: 'auto',
 				directives: {
+					'default-src': ['self'],
 					'script-src': ['self'],
+					'style-src': ['self', 'unsafe-inline'],
+					'img-src': ['self', 'data:'],
+					'font-src': ['self', 'data:'],
 					'object-src': ['none'],
 					'base-uri': ['self'],
 					'form-action': ['self'],

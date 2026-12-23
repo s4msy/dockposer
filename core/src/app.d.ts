@@ -5,6 +5,7 @@ declare global {
 		interface Locals {
 			user: {
 				id: number;
+				sessionId: number;
 				username: string;
 				totpEnabled: boolean;
 				hideStoppedStacks: boolean;

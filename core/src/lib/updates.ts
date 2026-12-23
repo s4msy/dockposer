@@ -63,3 +63,9 @@ export type StackKind = 'stack' | 'pod' | 'podroot';
 export const isPodKind = (kind: string): kind is 'pod' | 'podroot' => kind === 'pod' || kind === 'podroot';
 /** Bereich des Agents zu einer Pod-Art */
 export const podScopeOf = (kind: string): 'user' | 'root' => (kind === 'podroot' ? 'root' : 'user');
+
+/** Verbrauch eines Servers; Schlüssel ist `${kind}:${name}`, cpu 100 = ein Kern */
+export interface ServerUsage {
+	items: Record<string, { cpu: number; mem: number }>;
+	disk: { free: number; total: number } | null;
+}

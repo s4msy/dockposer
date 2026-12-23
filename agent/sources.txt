@@ -8,3 +8,4 @@ pods_update.go
 prune.go
 update.go
 pods_fs.go
+usage.go

@@ -4,7 +4,7 @@ import { createHash, randomBytes } from 'crypto';
 import * as OTPAuth from 'otpauth';
 import { db } from './db';
 import { sessions, users } from './db/schema';
-import { and, eq, gt, lt } from 'drizzle-orm';
+import { and, eq, gt, lt, ne } from 'drizzle-orm';
 import { decrypt, encrypt } from './crypto';
 import type { Cookies } from '@sveltejs/kit';
 
@@ -65,6 +65,7 @@ export async function validateSession(cookies: Cookies): Promise<App.Locals['use
 		const [row] = await db
 			.select({
 				id: users.id,
+				sessionId: sessions.id,
 				username: users.username,
 				totpEnabled: users.totpEnabled,
 				hideStoppedStacks: users.hideStoppedStacks,
@@ -91,6 +92,25 @@ export async function destroySession(cookies: Cookies) {
 		}
 	}
 	cookies.delete(SESSION_COOKIE, { path: '/' });
+}
+
+/** Beendet Sitzungen des Benutzers: eine bestimmte oder alle außer der eigenen. */
+export async function revokeSessions(userId: number, target: { only: number } | { except: number }) {
+	await db
+		.delete(sessions)
+		.where(
+			and(
+				eq(sessions.userId, userId),
+				'only' in target ? eq(sessions.id, target.only) : ne(sessions.id, target.except)
+			)
+		);
+}
+
+/** Passwort vor heiklen Änderungen bestätigen. Rückgabe: Schlüssel der Meldung oder null. */
+export async function confirmPassword(userId: number, password: string) {
+	if (!rateLimit(`password:${userId}`)) return 'login.rateLimited' as const;
+	const [row] = await db.select({ hash: users.passwordHash }).from(users).where(eq(users.id, userId));
+	return row && (await verifyPassword(password, row.hash)) ? null : ('settings.wrongPassword' as const);
 }
 
 // ── TOTP ──

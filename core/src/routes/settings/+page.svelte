@@ -82,6 +82,7 @@
 
 	let passkeyError = $state('');
 	let passkeyBusy = $state(false);
+	let passkeyPassword = $state('');
 
 	// Install-Prompt (Chromium): beforeinstallprompt abfangen, Button anbieten
 	let installEvent = $state<Event & { prompt: () => Promise<void> } | null>(null);
@@ -103,7 +104,16 @@
 		passkeyError = '';
 		try {
 			const { startRegistration } = await import('@simplewebauthn/browser');
-			const { challengeId, options } = await (await fetch('/api/webauthn/register')).json();
+			const begin = await fetch('/api/webauthn/register', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+				body: JSON.stringify({ password: passkeyPassword })
+			});
+			if (!begin.ok) {
+				passkeyError = (await begin.json()).message;
+				return;
+			}
+			const { challengeId, options } = await begin.json();
 			const response = await startRegistration({ optionsJSON: options });
 			const deviceName = prompt(tr('settings.passkeyPrompt')) ?? '';
 			const res = await fetch('/api/webauthn/register', {
@@ -112,6 +122,7 @@
 				body: JSON.stringify({ challengeId, response, deviceName })
 			});
 			if (!res.ok) throw new Error(await res.text());
+			passkeyPassword = '';
 			await refreshAll();
 		} catch (e) {
 			if (!String(e).includes('NotAllowedError')) passkeyError = tr('settings.passkeyFailed', { error: String(e) });
@@ -143,6 +154,49 @@
 	<strong>{tr('settings.account')}</strong>
 	<p>{tr('settings.loggedInAs', { name: data.username })}</p>
 	<form method="POST" action="/logout"><button>{tr('settings.logout')}</button></form>
+
+	<details style="margin-top: var(--space-3);" open={!!form?.passwordError}>
+		<summary>{tr('settings.changePassword')}</summary>
+		{#if form?.passwordError}<div class="alert-error" role="alert">{form.passwordError}</div>{/if}
+		<form method="POST" action="?/changePassword" use:enhance style="margin-top: var(--space-2);">
+			<input type="text" name="username" value={data.username} autocomplete="username" hidden />
+			<label for="pw-current">{tr('settings.currentPassword')}</label>
+			<input id="pw-current" name="password" type="password" autocomplete="current-password" required />
+			<label for="pw-new">{tr('settings.newPassword')}</label>
+			<input id="pw-new" name="newPassword" type="password" autocomplete="new-password" minlength="12" required />
+			<button>{tr('settings.changePasswordBtn')}</button>
+		</form>
+	</details>
+	{#if form?.passwordChanged}<p role="status" style="color: var(--color-ok);">{tr('settings.passwordChanged')}</p>{/if}
+</div>
+
+<div class="card">
+	<strong>{tr('settings.sessions')}</strong>
+	<ul style="list-style: none; padding: 0; margin: var(--space-2) 0 0;">
+		{#each data.sessions as s (s.id)}
+			<li style="display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) 0; border-top: 1px solid var(--color-border);">
+				<span style="flex: 1; min-width: 0;">
+					{s.device}
+					<small style="display: block; color: var(--color-text-dim);">
+						{tr('settings.sessionSince', { date: new Date(s.createdAt).toLocaleString(page.data.locale ?? 'en', { dateStyle: 'medium', timeStyle: 'short' }) })}{s.ip ? ` · ${s.ip}` : ''}
+					</small>
+				</span>
+				{#if s.current}
+					<small style="color: var(--color-ok);">{tr('settings.sessionCurrent')}</small>
+				{:else}
+					<form method="POST" action="?/revokeSession" use:enhance>
+						<input type="hidden" name="id" value={s.id} />
+						<button style="width: auto; background: transparent; color: var(--color-crit); border: 1px solid var(--color-crit);">{tr('settings.logout')}</button>
+					</form>
+				{/if}
+			</li>
+		{/each}
+	</ul>
+	{#if data.sessions.length > 1}
+		<form method="POST" action="?/revokeOthers" use:enhance style="margin-top: var(--space-2);">
+			<button style="background: transparent; color: var(--color-crit); border: 1px solid var(--color-crit);">{tr('settings.revokeOthers')}</button>
+		</form>
+	{/if}
 </div>
 
 <div class="card">
@@ -266,7 +320,7 @@
 <div class="card">
 	<strong>{tr('settings.passkeys')}</strong>
 	<p style="color: var(--color-text-dim);">{tr('settings.passkeysHint')}</p>
-	{#if passkeyError}<div class="alert-error" role="alert">{passkeyError}</div>{/if}
+	{#if passkeyError || form?.passkeyError}<div class="alert-error" role="alert">{passkeyError || form?.passkeyError}</div>{/if}
 
 	{#if data.passkeys.length > 0}
 		<ul style="list-style: none; padding: 0; margin: 0 0 var(--space-2);">
@@ -280,15 +334,24 @@
 								: ''}
 						</small>
 					</span>
-					<form method="POST" action="?/removePasskey" use:enhance>
+					<form method="POST" action="?/removePasskey" use:enhance={() => {
+						passkeyError = '';
+						return async ({ result, update }) => {
+							if (result.type === 'success') passkeyPassword = '';
+							await update({ reset: false });
+						};
+					}}>
 						<input type="hidden" name="id" value={pk.id} />
-						<button style="width: auto; min-height: 36px; padding: var(--space-1) var(--space-3); background: transparent; color: var(--color-crit); border: 1px solid var(--color-crit);">{tr('common.remove')}</button>
+						<input type="hidden" name="password" value={passkeyPassword} />
+						<button disabled={!passkeyPassword} style="width: auto; min-height: 36px; padding: var(--space-1) var(--space-3); background: transparent; color: var(--color-crit); border: 1px solid var(--color-crit);">{tr('common.remove')}</button>
 					</form>
 				</li>
 			{/each}
 		</ul>
 	{/if}
-	<button onclick={addPasskey} disabled={passkeyBusy}>{tr('settings.passkeyAdd')}</button>
+	<label for="pw-passkey">{tr('settings.passkeyPassword')}</label>
+	<input id="pw-passkey" type="password" autocomplete="current-password" bind:value={passkeyPassword} />
+	<button onclick={addPasskey} disabled={passkeyBusy || !passkeyPassword}>{tr('settings.passkeyAdd')}</button>
 </div>
 
 <div class="card">

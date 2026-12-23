@@ -2,8 +2,59 @@
 	import type { PageData } from './$types';
 	import { page } from '$app/state';
 	import { translator } from '#lib/i18n/index.ts';
+	import type { ServerUsage } from '#lib/updates.ts';
 	let { data }: { data: PageData } = $props();
 	const t = $derived(translator(page.data.locale ?? 'en'));
+
+	const locale = $derived(page.data.locale ?? 'en');
+
+	const STATE = {
+		running: 'overview.stateRunning',
+		partial: 'overview.statePartial',
+		unhealthy: 'overview.stateUnhealthy',
+		stopped: 'overview.stateStopped',
+		unknown: 'overview.stateUnknown'
+	} as const;
+
+	// Verbrauch nur am breiten Bildschirm, wo ihn die Tabelle zeigt — und nur
+	// einmal je Öffnen/Zurückkehren: Jede Messung kostet den Server ~2 Sekunden
+	// Arbeit über alle Container, dauerndes Abfragen wäre das nicht wert.
+	let usage = $state<Record<number, ServerUsage | null>>({});
+	let loading = $state(false);
+	$effect(() => {
+		const wide = window.matchMedia('(min-width: 1000px)');
+		let last = 0;
+		async function load() {
+			if (!wide.matches || document.hidden || Date.now() - last < 30_000) return;
+			last = Date.now();
+			loading = true;
+			try {
+				const res = await fetch('/api/usage');
+				if (res.ok) usage = await res.json();
+			} catch {
+				/* Zahlen sind Beiwerk — die Übersicht steht auch ohne sie */
+			} finally {
+				loading = false;
+			}
+		}
+		load();
+		wide.addEventListener('change', load);
+		document.addEventListener('visibilitychange', load);
+		return () => {
+			wide.removeEventListener('change', load);
+			document.removeEventListener('visibilitychange', load);
+		};
+	});
+
+	const cpu = (n: number) =>
+		n.toLocaleString(locale, { minimumFractionDigits: n < 10 ? 1 : 0, maximumFractionDigits: n < 10 ? 1 : 0 }) + '\u00a0%';
+	function size(bytes: number): string {
+		const [div, unit] = bytes >= 1e9 ? [1e9, 'GB'] : [1e6, 'MB'];
+		const n = bytes / div;
+		return n.toLocaleString(locale, { maximumFractionDigits: n < 10 ? 1 : 0 }) + '\u00a0' + unit;
+	}
+	const describe = (u: { service: string; from?: string; to?: string }) =>
+		u.from && u.to && u.from !== u.to ? `${u.service} ${u.from} → ${u.to}` : u.service;
 
 	const stacksFor = $derived((serverId: number) => data.stacks.filter((s) => s.serverId === serverId));
 </script>
@@ -37,6 +88,7 @@
 			<span class="server-name">{server.name}</span>
 			<span class="dot {server.status === 'online' ? 'running' : 'stopped'}" aria-label={server.status}></span>
 			{#if server.podsEnabled}<small class="runtime" title={t('overview.podmanTitle')}>Podman {server.podmanVersion}</small>{/if}
+			{#if usage[server.id]?.disk}<small class="runtime wide">{t('overview.diskFree', { size: size(usage[server.id]!.disk!.free) })}</small>{/if}
 			<span style="margin-left: auto; display: flex; gap: var(--space-3);">
 				{#if server.dockerEnabled}
 					<a href="/servers/{server.id}/new-stack" style="text-decoration: none;">{t('overview.newStack')}</a>
@@ -49,20 +101,56 @@
 		{#if server.podsProblem}
 			<small style="display: block; color: var(--color-warn);">{t('overview.podsProblem', { problem: server.podsProblem })}</small>
 		{/if}
+		{#if stacksFor(server.id).length > 0}
+			<div class="cols">
+				<span>{t('overview.colName')}</span><span>{t('overview.colState')}</span><span class="num">{t('overview.colContainers')}</span>
+				<span class="num">CPU</span><span class="num">RAM</span><span>{t('overview.colUpdates')}</span><span>{t('overview.colLastUpdate')}</span>
+			</div>
+		{/if}
 		<ul style="list-style:none; padding:0; margin:var(--space-2) 0 0;">
 			{#each stacksFor(server.id) as stack (stack.id)}
+				{@const use = usage[server.id]?.items[`${stack.kind}:${stack.name}`]}
 				<li style="padding:0; border-top:1px solid var(--color-border);">
-					<a href="/{stack.kind === 'stack' ? 'stacks' : 'pods'}/{server.id}/{encodeURIComponent(stack.name)}{stack.kind === 'podroot' ? '?scope=root' : ''}" style="display:flex; align-items:center; gap:var(--space-2); padding:var(--space-3) 0; text-decoration:none; color:inherit; min-height:44px;">
-					<span class="dot {stack.state}"></span>
-					{stack.name}
-					{#if stack.kind === 'pod'}<small class="kind-badge">Podman</small>{:else if stack.kind === 'podroot'}<small class="kind-badge">Podman · root</small>{/if}
-					{#if stack.state === 'partial'}
-						<small>{stack.servicesRunning}/{stack.servicesTotal}</small>
-					{:else if stack.state === 'unhealthy'}
-						<small style="color: var(--color-warn);">unhealthy</small>
-					{/if}
-					{#if stack.drift}<small style="color:var(--color-warn)">{t('overview.drift')}</small>{/if}
-					{#if stack.updatesCount > 0}<small style="color:var(--color-warn); margin-left:auto;">{stack.updatesCount}↑</small>{/if}
+					<a class="row" href="/{stack.kind === 'stack' ? 'stacks' : 'pods'}/{server.id}/{encodeURIComponent(stack.name)}{stack.kind === 'podroot' ? '?scope=root' : ''}">
+						<span class="name">
+							<span class="dot {stack.state}"></span>
+							{stack.name}
+							{#if stack.kind === 'pod'}<small class="kind-badge">Podman</small>{:else if stack.kind === 'podroot'}<small class="kind-badge">Podman · root</small>{/if}
+							<span class="narrow">
+								{#if stack.state === 'partial'}
+									<small>{stack.servicesRunning}/{stack.servicesTotal}</small>
+								{:else if stack.state === 'unhealthy'}
+									<small class="warn">unhealthy</small>
+								{/if}
+								{#if stack.drift}<small class="warn">{t('overview.drift')}</small>{/if}
+							</span>
+						</span>
+						{#if stack.updates.length > 0}<small class="narrow warn" style="margin-left:auto;">{stack.updates.length}↑</small>{/if}
+
+						<span class="wide {stack.state === 'running' ? '' : stack.state === 'stopped' ? 'crit' : 'warn'}">
+							{t(STATE[stack.state])}
+							{#if stack.drift}<span class="warn">· {t('overview.drift')}</span>{/if}
+							{#if stack.openAlerts > 0}<span class="crit" title={t('overview.openAlertsTitle')}>· ⚠ {t('overview.openAlerts', { count: stack.openAlerts })}</span>{/if}
+						</span>
+						<span class="wide num">{stack.servicesRunning}/{stack.servicesTotal}</span>
+						<span class="wide num">{use ? cpu(use.cpu) : loading ? '…' : '–'}</span>
+						<span class="wide num">{use ? size(use.mem) : loading ? '…' : '–'}</span>
+						<span class="wide clip">
+							{#if stack.updates.length > 0}
+								{@const u = stack.updates[0]}
+								<span class="warn" title={stack.updates.map(describe).join('\n')}>{describe(u)}{stack.updates.length > 1 ? ` ${t('overview.moreUpdates', { count: stack.updates.length - 1 })}` : ''}</span>
+							{:else}
+								<span class="dim">{t(stack.checked ? 'overview.upToDate' : 'overview.notChecked')}</span>
+							{/if}
+							{#if stack.updatePolicy !== 'manual'}<span class="dim">· {t('overview.auto')}</span>{/if}
+						</span>
+						<span class="wide dim">
+							{#if stack.lastRun}
+								{new Date(stack.lastRun.at).toLocaleDateString(locale, { dateStyle: 'medium' })}
+								{#if stack.lastRun.result === 'rolled_back'}<span class="crit">· {t('overview.rolledBack')}</span>
+								{:else if stack.lastRun.result === 'failed'}<span class="crit">· {t('overview.updateFailed')}</span>{/if}
+							{:else}–{/if}
+						</span>
 					</a>
 				</li>
 			{/each}
@@ -114,6 +202,44 @@
 </div>
 
 <style>
+	.row {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		padding: var(--space-3) 0;
+		min-height: 44px;
+		text-decoration: none;
+		color: inherit;
+	}
+	.name { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+	.dot { flex-shrink: 0; }
+	.warn { color: var(--color-warn); }
+	.crit { color: var(--color-crit); }
+	.dim { color: var(--color-text-dim); }
+	.wide, .cols { display: none; }
+
+	@media (min-width: 1000px) {
+		.narrow { display: none; }
+		.wide { display: inline; }
+		.row, .cols {
+			display: grid;
+			grid-template-columns: minmax(200px, 1.5fr) minmax(130px, 1.1fr) 80px 70px 80px minmax(200px, 2fr) minmax(150px, 1fr);
+			column-gap: var(--space-4);
+		}
+		.row {
+			padding: var(--space-2) var(--space-4);
+			margin: 0 calc(-1 * var(--space-4));
+			font-size: 0.95rem;
+		}
+		.row:hover { background: color-mix(in srgb, var(--color-primary) 6%, transparent); }
+		.row:focus-visible { outline-offset: -3px; }
+		.name { font-weight: 600; }
+		.cols { color: var(--color-text-dim); font-size: 0.8rem; margin-top: var(--space-3); }
+		.num { text-align: right; font-variant-numeric: tabular-nums; }
+		.clip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+		/* Abstand zwischen rechtsbündiger Zahl und linksbündigem Text */
+		.row > :nth-last-child(2), .cols > :nth-last-child(2) { padding-left: var(--space-4); }
+	}
 	.runtime { color: var(--color-text-dim); font-size: 0.8rem; }
 	.kind-badge {
 		font-size: 0.7rem;

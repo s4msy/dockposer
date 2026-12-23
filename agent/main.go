@@ -31,7 +31,7 @@ import (
 	"time"
 )
 
-const version = "0.9.3"
+const version = "0.9.4"
 
 var (
 	token      string
@@ -73,6 +73,7 @@ func main() {
 	mux.HandleFunc("GET /v1/stacks", handleStacks)
 	mux.HandleFunc("POST /v1/stacks", dockerOnly(handleStackCreate))
 	mux.HandleFunc("GET /v1/stats", handleStats)
+	mux.HandleFunc("GET /v1/usage", handleUsage)
 	mux.HandleFunc("GET /v1/unmanaged", handleUnmanaged)
 	mux.HandleFunc("GET /v1/stacks/{name}/compose", dockerOnly(handleComposeGet))
 	mux.HandleFunc("GET /v1/stacks/{name}/ps", dockerOnly(handleStackPs))
@@ -586,20 +587,42 @@ func driftingServices(expected, actual map[string]string, fileMtime, containerCr
 	return drifting
 }
 
+func dockerStats(ctx context.Context) ([]statRow, error) {
+	out, err := run(ctx, "", 20*time.Second, "docker", "stats", "--no-stream", "--format", "json")
+	var rows []statRow
+	for _, line := range nonEmptyLines(out) {
+		var row statRow
+		if json.Unmarshal([]byte(line), &row) == nil && row.Name != "" {
+			rows = append(rows, row)
+		}
+	}
+	if err != nil {
+		return rows, fmt.Errorf("docker stats fehlgeschlagen: %s", strings.TrimSpace(out))
+	}
+	return rows, nil
+}
+
+// Ordner mit einer Compose-Datei im Stacks-Pfad
+func stackNames() []string {
+	entries, _ := os.ReadDir(stacksDir)
+	var names []string
+	for _, e := range entries {
+		if e.IsDir() && composeFile(filepath.Join(stacksDir, e.Name())) != "" {
+			names = append(names, e.Name())
+		}
+	}
+	return names
+}
+
 func handleStats(w http.ResponseWriter, r *http.Request) {
 	rows := []statRow{}
 	if dockerEnabled() {
-		out, err := run(r.Context(), "", 20*time.Second, "docker", "stats", "--no-stream", "--format", "json")
+		docker, err := dockerStats(r.Context())
 		if err != nil && !podsEnabled {
-			httpErr(w, 502, "docker stats fehlgeschlagen: "+strings.TrimSpace(out))
+			httpErr(w, 502, err.Error())
 			return
 		}
-		for _, line := range nonEmptyLines(out) {
-			var row statRow
-			if json.Unmarshal([]byte(line), &row) == nil && row.Name != "" {
-				rows = append(rows, row)
-			}
-		}
+		rows = append(rows, docker...)
 	}
 	if podsEnabled {
 		rows = append(rows, podmanStats(r.Context())...)

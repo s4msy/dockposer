@@ -86,7 +86,7 @@
 	<div class="card" style="margin-bottom: 0;">
 		<div class="server-head">
 			<span class="server-name">{server.name}</span>
-			<span class="dot {server.status === 'online' ? 'running' : 'stopped'}" aria-label={server.status}></span>
+			<span class="dot {server.status === 'online' ? 'running' : 'stopped'}" role="img" aria-label={server.status}></span>
 			{#if server.podsEnabled}<small class="runtime" title={t('overview.podmanTitle')}>Podman {server.podmanVersion}</small>{/if}
 			{#if usage[server.id]?.disk}<small class="runtime wide">{t('overview.diskFree', { size: size(usage[server.id]!.disk!.free) })}</small>{/if}
 			<span style="margin-left: auto; display: flex; gap: var(--space-3);">
@@ -113,8 +113,9 @@
 				<li style="padding:0; border-top:1px solid var(--color-border);">
 					<a class="row" href="/{stack.kind === 'stack' ? 'stacks' : 'pods'}/{server.id}/{encodeURIComponent(stack.name)}{stack.kind === 'podroot' ? '?scope=root' : ''}">
 						<span class="name">
-							<span class="dot {stack.state}"></span>
+							<span class="dot {stack.foreignDirs.length ? 'partial' : stack.state}"></span>
 							{stack.name}
+							<span class="narrow sr-only">{t(STATE[stack.state])}</span>
 							{#if stack.kind === 'pod'}<small class="kind-badge">Podman</small>{:else if stack.kind === 'podroot'}<small class="kind-badge">Podman · root</small>{/if}
 							<span class="narrow">
 								{#if stack.state === 'partial'}
@@ -123,12 +124,14 @@
 									<small class="warn">unhealthy</small>
 								{/if}
 								{#if stack.drift}<small class="warn">{t('overview.drift')}</small>{/if}
+								{#if stack.foreignDirs.length}<small class="warn">{t('overview.foreign')}</small>{/if}
 							</span>
 						</span>
 						{#if stack.updates.length > 0}<small class="narrow warn" style="margin-left:auto;">{stack.updates.length}↑</small>{/if}
 
-						<span class="wide {stack.state === 'running' ? '' : stack.state === 'stopped' ? 'crit' : 'warn'}">
+						<span class="wide {stack.foreignDirs.length ? 'warn' : stack.state === 'running' ? '' : stack.state === 'stopped' ? 'crit' : 'warn'}">
 							{t(STATE[stack.state])}
+							{#if stack.foreignDirs.length}· <span title={stack.foreignDirs.join('\n')}>{t('overview.foreign')}</span>{/if}
 							{#if stack.drift}<span class="warn">· {t('overview.drift')}</span>{/if}
 							{#if stack.openAlerts > 0}<span class="crit" title={t('overview.openAlertsTitle')}>· ⚠ {t('overview.openAlerts', { count: stack.openAlerts })}</span>{/if}
 						</span>
@@ -142,7 +145,7 @@
 							{:else}
 								<span class="dim">{t(stack.checked ? 'overview.upToDate' : 'overview.notChecked')}</span>
 							{/if}
-							{#if stack.updatePolicy !== 'manual'}<span class="dim">· {t('overview.auto')}</span>{/if}
+							{#if stack.updatePolicy !== 'manual' && !stack.foreignDirs.length}<span class="dim">· {t('overview.auto')}</span>{/if}
 						</span>
 						<span class="wide dim">
 							{#if stack.lastRun}

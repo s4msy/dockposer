@@ -5,7 +5,7 @@ import { servers, stacks } from '#lib/server/db/schema.ts';
 import { eq } from 'drizzle-orm';
 import { isPodKind, podScopeOf, type StackKind } from '#lib/updates.ts';
 import { decrypt } from '#lib/server/crypto.ts';
-import { agentStream, agentBase, fetchAutoUpdateTimer, fetchImages } from '#lib/server/agents/client.ts';
+import { agentStream, agentBase, fetchAutoUpdateTimer, fetchImages, fetchUnmanaged, foreignDirsOf } from '#lib/server/agents/client.ts';
 import { checkStackUpdates, type UpdateEntry } from './checker';
 import { recordUpdateRun } from './run';
 import { syncUpdateAlert, clearUpdateAlert } from './notify';
@@ -88,6 +88,7 @@ async function checkAll() {
 			}
 			return podTimer[kind]!;
 		};
+		const unmanaged = await fetchUnmanaged(server.baseUrl, decrypt(server.agentTokenEnc)).catch(() => []);
 		const serverStacks = await db.select().from(stacks).where(eq(stacks.serverId, server.id));
 		for (const stack of serverStacks) {
 			try {
@@ -116,11 +117,14 @@ async function checkAll() {
 				// ein Update kann an einem per Digest gepinnten Image nichts ändern, der
 				// Lauf wäre garantiert wirkungslos (und erzeugte trotzdem Historie + Last).
 				const hasUpdate = entries.some((e: UpdateEntry) => e.status === 'update');
-				if (hasUpdate && stack.updatePolicy === 'auto') {
+				// Container laufen aus einem anderen Ordner: nicht automatisch anfassen,
+				// das Update würde sie auf andere Daten umhängen. Nur melden.
+				const foreign = foreignDirsOf(stack.name, unmanaged).length > 0;
+				if (hasUpdate && stack.updatePolicy === 'auto' && !foreign) {
 					await runPolicyUpdate(server, stack.name, stack.kind);
 				} else {
 					// Manuelle Stacks: einmal pro neuer Version aufs Handy melden
-					await syncUpdateAlert(server.id, stack.name, entries, stack.updatePolicy, true);
+					await syncUpdateAlert(server.id, stack.name, entries, foreign ? 'manual' : stack.updatePolicy, true);
 				}
 			} catch (e) {
 				console.warn(`[updates] Check fehlgeschlagen ${server.name}/${stack.name}:`, e);

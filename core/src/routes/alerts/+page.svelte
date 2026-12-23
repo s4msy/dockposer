@@ -27,7 +27,7 @@
 		}}
 		style="margin-bottom: var(--space-3);"
 	>
-		<button style="background: transparent; color: var(--color-text-dim); border: 1px solid var(--color-border);">
+		<button style="background: transparent; color: var(--color-text-dim); border: 1px solid var(--color-control);">
 			{t('alerts.resolveAll')} ({data.open.length})
 		</button>
 	</form>
@@ -74,7 +74,7 @@
 	<h1 style="font-size: 1.1rem;">{t('alerts.recentlyResolved')}</h1>
 	{#each data.resolved as alert (alert.id)}
 		{@const recovery = alert.messageKey?.startsWith('alert.recovered')}
-		<div class="card" style="opacity: {recovery ? 0.9 : 0.7};{recovery ? ' border-left: 3px solid var(--color-ok);' : ''}">
+		<div class="card" style="background: transparent;{recovery ? ' border-left: 3px solid var(--color-ok);' : ''}">
 			{#if recovery}<span style="color: var(--color-ok);" aria-hidden="true">✓ </span>{/if}{alert.message}
 			<small style="color: var(--color-text-dim); display: block;">
 				{data.serverNames[alert.serverId] ?? ''} ·

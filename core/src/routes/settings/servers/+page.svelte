@@ -36,7 +36,7 @@
 {#each data.servers as server (server.id)}
 	<div class="card">
 		<strong>{server.name}</strong>
-		<span class="dot {server.status === 'online' ? 'running' : 'stopped'}" aria-label={server.status}></span>
+		<span class="dot {server.status === 'online' ? 'running' : 'stopped'}" role="img" aria-label={server.status}></span>
 		<p style="color: var(--color-text-dim); margin: var(--space-1) 0;">
 			{server.baseUrl} · {server.stacksPath}
 			{#if server.lastSeenAt}· {t('servers.lastSeen', { date: new Date(server.lastSeenAt).toLocaleString(page.data.locale ?? 'en') })}{/if}
@@ -105,7 +105,7 @@
 			<div style="display: flex; gap: var(--space-2);">
 				<form method="POST" action="?/pruneInfo" use:enhance style="flex: 1;">
 					<input type="hidden" name="id" value={server.id} />
-					<button style="background: transparent; color: var(--color-text); border: 1px solid var(--color-border); width: 100%;">
+					<button style="background: transparent; color: var(--color-text); border: 1px solid var(--color-control); width: 100%;">
 						{t('servers.pruneCheck')}
 					</button>
 				</form>
@@ -152,7 +152,7 @@
 					<form method="POST" action="?/mute" use:enhance style="flex: 1; min-width: 5rem;">
 						<input type="hidden" name="id" value={server.id} />
 						<input type="hidden" name="minutes" value={minutes} />
-						<button style="background: transparent; color: var(--color-text); border: 1px solid var(--color-border);">
+						<button style="background: transparent; color: var(--color-text); border: 1px solid var(--color-control);">
 							{minutes < 60 ? t('servers.muteMinutes', { minutes }) : t('servers.muteHours', { hours: minutes / 60 })}
 						</button>
 					</form>

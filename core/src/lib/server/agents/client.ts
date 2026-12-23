@@ -241,6 +241,16 @@ export interface AgentUnmanaged {
 export const fetchUnmanaged = (baseUrl: string, token: string) =>
 	agentFetch<AgentUnmanaged[]>(baseUrl, token, '/v1/unmanaged', {}, 20_000);
 
+/**
+ * Ordner, aus denen Container eines Stacks laufen, obwohl er im Stacks-Pfad
+ * liegt. Compose erkennt Stacks am Projektnamen — ein `up` würde sie übernehmen
+ * und relative Volumes auf den hiesigen Ordner umhängen.
+ */
+export function foreignDirsOf(stackName: string, unmanaged: AgentUnmanaged[]): string[] {
+	const project = stackName.toLowerCase().replace(/[^a-z0-9_-]/g, '');
+	return [...new Set(unmanaged.flatMap((c) => (c.project === project && c.working_dir ? [c.working_dir] : [])))];
+}
+
 export interface EditableFile {
 	name: string;
 	size: number;

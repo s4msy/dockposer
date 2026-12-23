@@ -292,6 +292,13 @@
 	<div class="alert-error" role="alert">{t('stack.agentOffline')}</div>
 {/if}
 
+{#if data.foreignDirs.length > 0}
+	<div class="card" style="border-left: 4px solid var(--color-warn);" role="status">
+		<strong>{t('stack.foreignTitle', { dir: data.foreignDirs.join(', ') })}</strong>
+		<p style="margin: var(--space-1) 0 0;">{t('stack.foreignHint')}</p>
+	</div>
+{/if}
+
 {#if data.stack?.drift}
 	<div class="card" style="border-left: 4px solid var(--color-warn);" role="status">
 		<strong>{t('stack.driftTitle')}</strong>
@@ -376,10 +383,10 @@
 {/if}
 
 <div class="card" style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: var(--space-2);">
-	<button disabled={!!busy || data.agentOffline} onclick={() => runAction('up')}>up -d</button>
+	<button disabled={!!busy || data.agentOffline || data.foreignDirs.length > 0} onclick={() => runAction('up')}>up -d</button>
 	<button disabled={!!busy || data.agentOffline} onclick={() => runAction('restart')}>restart</button>
 	<button
-		disabled={!!busy || data.agentOffline}
+		disabled={!!busy || data.agentOffline || data.foreignDirs.length > 0}
 		style="background: transparent; color: var(--color-crit); border: 1px solid var(--color-crit);"
 		onclick={() => confirm(t('stack.confirmDown', { name: data.name })) && runAction('down')}
 	>down</button>
@@ -395,7 +402,7 @@
 			: t('stack.noHealthchecksSome', { services: withoutHealthcheck.join(', ') })
 		: null}
 	agentOffline={data.agentOffline}
-	busy={!!busy}
+	busy={!!busy || data.foreignDirs.length > 0}
 	onRun={() => runAction('update')}
 	policy={data.updatePolicy}
 	checkError={form?.checkError ?? null}
@@ -410,7 +417,7 @@
 		{#if livePaused}
 			<button
 				onclick={() => live.resume()}
-				style="display: block; width: 100%; margin-top: var(--space-2); background: transparent; color: var(--color-text-dim); border: 1px dashed var(--color-border);"
+				style="display: block; width: 100%; margin-top: var(--space-2); background: transparent; color: var(--color-text-dim); border: 1px dashed var(--color-control);"
 			>
 				{t('stack.livePaused')}
 			</button>
@@ -544,7 +551,7 @@
 	{#if !showDanger}
 		<button
 			onclick={() => (showDanger = true)}
-			style="background: transparent; color: var(--color-text-dim); border: 1px dashed var(--color-border);"
+			style="background: transparent; color: var(--color-text-dim); border: 1px dashed var(--color-control);"
 		>{t('stack.deleteOpen')}</button>
 	{:else}
 		<strong style="color: var(--color-crit);">{t('stack.deleteTitle')}</strong>

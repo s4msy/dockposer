@@ -342,7 +342,7 @@
 	{#if livePaused}
 		<button
 			onclick={() => live.resume()}
-			style="display: block; width: 100%; margin-top: var(--space-2); background: transparent; color: var(--color-text-dim); border: 1px dashed var(--color-border);"
+			style="display: block; width: 100%; margin-top: var(--space-2); background: transparent; color: var(--color-text-dim); border: 1px dashed var(--color-control);"
 		>
 			{t('stack.livePaused')}
 		</button>
@@ -531,7 +531,7 @@
 	{#if !showDanger}
 		<button
 			onclick={() => (showDanger = true)}
-			style="background: transparent; color: var(--color-text-dim); border: 1px dashed var(--color-border);"
+			style="background: transparent; color: var(--color-text-dim); border: 1px dashed var(--color-control);"
 		>{t('pod.deleteOpen')}</button>
 	{:else}
 		<strong style="color: var(--color-crit);">{t('pod.deleteTitle')}</strong>
@@ -567,7 +567,7 @@
 		font-size: 0.75rem;
 		font-weight: 400;
 		padding: 0 var(--space-1);
-		border: 1px solid var(--color-border);
+		border: 1px solid var(--color-control);
 		border-radius: 4px;
 		color: var(--color-text-dim);
 		vertical-align: middle;

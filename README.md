@@ -20,6 +20,8 @@ Dockposer fills the gap: **Compose only, multi-server through tiny agents, genui
 - **Alerting with Web Push** — crash loops, unexpected exits, OOM kills, failing health checks, agents going offline, Docker daemon restarts and outages, low disk space. Delivered to your phone via Web Push (no third-party service required) or ntfy
 - **Updates with automatic rollback** — checks registries for new image digests, updates on request or on a schedule, watches a stabilisation window and rolls back to the previous digests if containers fail to come up healthy
 - **Desktop table** — on wide screens each stack shows containers, CPU, RAM, pending versions and its last update in one row; on phones it stays a compact list
+- **Readable** — all colour themes meet WCAG AA contrast (4.5:1 for text, 3:1 for controls), checked with `npm run check:contrast`; states differ in shape as well as colour
+- **Guard against duplicate stacks** — if containers of a stack run from a different folder, updates, `up` and `down` are blocked instead of silently switching them to other data
 - **Live status** — per-stack state, per-service health and resource usage, streamed logs and command output
 - **Config editing** — `.env` and other allow-listed files (e.g. `Caddyfile`) directly in the UI
 - **Optional Git backend** — every change committed to a repo in the stacks folder, with a sensible `.gitignore` that keeps volumes and secrets out

@@ -25,11 +25,11 @@
 			<span class="server-name">{server.name}</span>
 			<small class="scope-badge">{server.scope === 'pods' ? t('git.scopePods') : server.scope === 'pods-root' ? t('git.scopePodsRoot') : t('git.scopeStacks')}</small>
 			{#if server.status?.is_repo}
-				<span class="dot running" aria-label="Repo vorhanden"></span>
+				<span class="dot running" role="img" aria-label="Repo vorhanden"></span>
 			{:else if server.status?.git_installed === false}
-				<span class="dot stopped" aria-label="git fehlt"></span>
+				<span class="dot stopped" role="img" aria-label="git fehlt"></span>
 			{:else}
-				<span class="dot unknown" aria-label="kein Repo"></span>
+				<span class="dot unknown" role="img" aria-label="kein Repo"></span>
 			{/if}
 		</div>
 
@@ -121,7 +121,7 @@
 	.scope-badge {
 		font-size: 0.75rem;
 		padding: 0 var(--space-1);
-		border: 1px solid var(--color-border);
+		border: 1px solid var(--color-control);
 		border-radius: 4px;
 		color: var(--color-text-dim);
 	}

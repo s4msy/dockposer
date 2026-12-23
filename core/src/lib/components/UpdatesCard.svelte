@@ -128,7 +128,7 @@
 	{:else}
 	<form method="POST" action="?/setPolicy" use:enhance style="margin-top: var(--space-3); display: flex; gap: var(--space-2); align-items: center;">
 		<label for="policy" style="margin: 0; flex: 1;">{t('stack.updatePolicy')}</label>
-		<select id="policy" name="policy" value={policy} style="font: inherit; padding: var(--space-2); border-radius: var(--radius); border: 1px solid var(--color-border); background: var(--color-bg); color: var(--color-text);">
+		<select id="policy" name="policy" value={policy} style="font: inherit; padding: var(--space-2); border-radius: var(--radius); border: 1px solid var(--color-control); background: var(--color-bg); color: var(--color-text);">
 			<option value="manual">{t('stack.policyManual')}</option>
 			<option value="auto">{t('stack.policyAuto')}</option>
 		</select>

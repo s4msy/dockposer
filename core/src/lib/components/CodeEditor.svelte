@@ -48,6 +48,7 @@
 		{name}
 		{rows}
 		{disabled}
+		aria-label={fileName || undefined}
 		bind:this={textarea}
 		bind:value
 		onscroll={syncScroll}
@@ -67,7 +68,7 @@
 	 */
 	.editor {
 		position: relative;
-		border: 1px solid var(--color-border);
+		border: 1px solid var(--color-control);
 		border-radius: var(--radius);
 		background: var(--color-bg);
 		overflow: hidden;

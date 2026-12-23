@@ -6,7 +6,7 @@ import { and, count, gte, inArray, isNull, max, ne } from 'drizzle-orm';
 import type { UpdateEntry } from '#lib/updates.ts';
 import { alerts, servers as serversTable, updateRuns } from '#lib/server/db/schema.ts';
 import { syncAll } from '#lib/server/agents/sync.ts';
-import { fetchUnmanaged } from '#lib/server/agents/client.ts';
+import { fetchUnmanaged, foreignDirsOf } from '#lib/server/agents/client.ts';
 import { decrypt } from '#lib/server/crypto.ts';
 
 export const load: PageServerLoad = async ({ locals }) => {
@@ -84,7 +84,8 @@ export const load: PageServerLoad = async ({ locals }) => {
 			checked: !!s.lastUpdateCheck,
 			updates,
 			lastRun: run?.finishedAt ? { at: run.finishedAt, result: run.result } : null,
-			openAlerts: openAlerts.get(s.id) ?? 0
+			openAlerts: openAlerts.get(s.id) ?? 0,
+			foreignDirs: s.kind === 'stack' ? foreignDirsOf(s.name, unmanaged[s.serverId] ?? []) : []
 		};
 	});
 

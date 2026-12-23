@@ -8,7 +8,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "db:generate": "drizzle-kit generate",
-    "check": "svelte-check --threshold error"
+    "check": "svelte-check --threshold error",
+    "check:contrast": "node scripts/contrast.js"
   },
   "dependencies": {
     "@simplewebauthn/browser": "^13.3.0",

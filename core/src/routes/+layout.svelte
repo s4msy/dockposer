@@ -7,6 +7,11 @@
 	import { translator } from '#lib/i18n/index.ts';
 	let { children } = $props();
 	const t = $derived(translator(page.data.locale ?? 'en'));
+	// Seitentitel: bei mehreren offenen Tabs erkennbar, und Vorleseprogramme sagen ihn an
+	const section = $derived(
+		page.params.name ??
+			(page.url.pathname.startsWith('/alerts') ? t('nav.alerts') : page.url.pathname.startsWith('/settings') ? t('nav.settings') : '')
+	);
 	const showNav = $derived(!['/login', '/setup'].includes(page.url.pathname));
 
 	$effect(() => {
@@ -31,6 +36,8 @@
 		}
 	});
 </script>
+
+<svelte:head><title>{section ? `${section} · Dockposer` : 'Dockposer'}</title></svelte:head>
 
 <main class={page.url.pathname === '/' ? 'wide' : ''}>
 	{@render children()}
@@ -97,7 +104,7 @@
 	.badge {
 		flex-shrink: 0; /* darf nicht zusammengedrückt werden */
 		background: var(--color-crit);
-		color: #fff;
+		color: var(--color-bg);
 		border-radius: 999px;
 		font-size: 0.7rem;
 		font-weight: 700;

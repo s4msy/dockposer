@@ -67,14 +67,14 @@
 	// Theme sofort anwenden — das <html data-theme> wird sonst erst beim
 	// nächsten vollen Seitenladen serverseitig neu gesetzt.
 	const THEMES = [
-		{ id: 'system', label: 'System', colors: ['#faf6f1', '#b4552d', '#1a1614'], hint: true },
-		{ id: 'dockposer-light', label: 'Dockposer hell', colors: ['#faf6f1', '#b4552d', '#2b2320'] },
+		{ id: 'system', label: 'System', colors: ['#faf6f1', '#b0532c', '#1a1614'], hint: true },
+		{ id: 'dockposer-light', label: 'Dockposer hell', colors: ['#faf6f1', '#b0532c', '#2b2320'] },
 		{ id: 'dockposer-dark', label: 'Dockposer dunkel', colors: ['#1a1614', '#e07a4a', '#f0e9e2'] },
 		{ id: 'catppuccin-mocha', label: 'Catppuccin Mocha', colors: ['#1e1e2e', '#cba6f7', '#cdd6f4'] },
 		{ id: 'catppuccin-latte', label: 'Catppuccin Latte', colors: ['#eff1f5', '#8839ef', '#4c4f69'] },
-		{ id: 'nord', label: 'Nord', colors: ['#2e3440', '#88c0d0', '#eceff4'] },
-		{ id: 'dracula', label: 'Dracula', colors: ['#282a36', '#bd93f9', '#f8f8f2'] },
-		{ id: 'gruvbox-dark', label: 'Gruvbox Dark', colors: ['#282828', '#fe8019', '#ebdbb2'] }
+		{ id: 'nord', label: 'Nord', colors: ['#2e3440', '#91c5d4', '#eceff4'] },
+		{ id: 'dracula', label: 'Dracula', colors: ['#282a36', '#c29bf9', '#f8f8f2'] },
+		{ id: 'gruvbox-dark', label: 'Gruvbox Dark', colors: ['#282828', '#fe933b', '#ebdbb2'] }
 	];
 	function applyTheme(id: string) {
 		document.documentElement.dataset.theme = id;
@@ -250,7 +250,7 @@
 				<input type="hidden" name="locale" value={opt.id} />
 				<button
 					style="width: auto; background: transparent; color: var(--color-text);
-						border: 2px solid {data.localePref === opt.id ? 'var(--color-primary)' : 'var(--color-border)'};
+						border: 2px solid {data.localePref === opt.id ? 'var(--color-primary)' : 'var(--color-control)'};
 						font-weight: {data.localePref === opt.id ? '700' : '400'};"
 				>{opt.label}</button>
 			</form>
@@ -269,7 +269,7 @@
 				<input type="hidden" name="theme" value={t.id} />
 				<button
 					style="width: 100%; max-width: none; display: flex; align-items: center; gap: var(--space-2);
-						background: transparent; border: 2px solid {data.theme === t.id ? 'var(--color-primary)' : 'var(--color-border)'};
+						background: transparent; border: 2px solid {data.theme === t.id ? 'var(--color-primary)' : 'var(--color-control)'};
 						color: var(--color-text); font-weight: {data.theme === t.id ? '700' : '400'};"
 				>
 					<span style="display: inline-flex; border-radius: 4px; overflow: hidden; border: 1px solid var(--color-border); flex-shrink: 0;">
@@ -413,7 +413,7 @@
 				<p role="status" style="color: var(--color-ok);">{tr('settings.pushTestSent', { count: form.testSent })}</p>
 			{/if}
 			<form method="POST" action="?/testPush" use:enhance style="margin-top: var(--space-2);">
-				<button style="background: transparent; color: var(--color-text); border: 1px solid var(--color-border);">
+				<button style="background: transparent; color: var(--color-text); border: 1px solid var(--color-control);">
 					{tr('settings.pushTest')}
 				</button>
 			</form>

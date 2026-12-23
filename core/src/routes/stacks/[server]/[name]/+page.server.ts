@@ -6,7 +6,7 @@ import { and, eq } from 'drizzle-orm';
 import { requireUser } from '#lib/server/guards.ts';
 import { translator } from '#lib/i18n/index.ts';
 import { decrypt } from '#lib/server/crypto.ts';
-import { fetchCompose, fetchStackPs, putCompose, deleteStack, fetchEditableFiles, fetchFile, putFile, fetchDriftDebug, deletePin, AgentError } from '#lib/server/agents/client.ts';
+import { fetchCompose, fetchStackPs, putCompose, deleteStack, fetchEditableFiles, fetchFile, putFile, fetchDriftDebug, deletePin, fetchUnmanaged, foreignDirsOf, AgentError } from '#lib/server/agents/client.ts';
 import { checkStackUpdates } from '#lib/server/updates/checker.ts';
 import { syncUpdateAlert } from '#lib/server/updates/notify.ts';
 import { loadHistory } from '#lib/server/updates/history.ts';
@@ -31,11 +31,12 @@ export const load: PageServerLoad = async ({ locals, params }) => {
 	const history = await loadHistory(stack?.id);
 
 	try {
-		const [compose, containers, editable] = await Promise.all([
+		const [compose, containers, editable, unmanaged] = await Promise.all([
 			fetchCompose(server.baseUrl, token, params.name),
 			fetchStackPs(server.baseUrl, token, params.name),
 			// Alte Agents kennen die Route nicht — dann bleibt der Bereich leer
-			fetchEditableFiles(server.baseUrl, token, params.name).catch(() => ({ files: [], allowed: [] }))
+			fetchEditableFiles(server.baseUrl, token, params.name).catch(() => ({ files: [], allowed: [] })),
+			fetchUnmanaged(server.baseUrl, token).catch(() => [])
 		]);
 		return {
 			server: { id: server.id, name: server.name, sshUrl: server.sshUrl },
@@ -50,6 +51,7 @@ export const load: PageServerLoad = async ({ locals, params }) => {
 			updatePolicy: stack?.updatePolicy ?? 'manual',
 			gitTracking: stack?.gitTracking ?? false,
 			history,
+			foreignDirs: foreignDirsOf(params.name, unmanaged),
 			agentOffline: false
 		};
 	} catch (e) {
@@ -68,6 +70,7 @@ export const load: PageServerLoad = async ({ locals, params }) => {
 			updatePolicy: stack?.updatePolicy ?? 'manual',
 			gitTracking: stack?.gitTracking ?? false,
 			history,
+			foreignDirs: [],
 			agentOffline: true
 		};
 	}

@@ -31,7 +31,7 @@ import (
 	"time"
 )
 
-const version = "0.9.4"
+const version = "0.9.5"
 
 var (
 	token      string
@@ -1008,6 +1008,10 @@ func action(args ...string) http.HandlerFunc {
 			return
 		}
 		defer lock.Unlock()
+		// restart und pull lassen die Container, wo sie sind
+		if (args[0] == "up" || args[0] == "down") && refuseForeign(w, r, dir) {
+			return
+		}
 
 		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Minute)
 		defer cancel()

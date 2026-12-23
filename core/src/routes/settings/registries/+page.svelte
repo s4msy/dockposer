@@ -70,7 +70,7 @@
 				<button style="background: transparent; color: var(--color-primary); border: 1px solid var(--color-primary);">{t('common.test')}</button>
 			</form>
 			<button
-				style="flex: 1; background: transparent; color: var(--color-text-dim); border: 1px solid var(--color-border);"
+				style="flex: 1; background: transparent; color: var(--color-text-dim); border: 1px solid var(--color-control);"
 				onclick={() => startEdit(cred.host, cred.username)}
 			>{t('common.edit')}</button>
 			<form

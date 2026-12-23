@@ -4,7 +4,9 @@
 
 /* ── Design-Tokens ─────────────────────────────────────────────────────
    Themes setzen nur Farben. Abstände, Radien und Typografie sind global.
-   Alle Paletten wurden auf WCAG-AA-Kontrast geprüft. */
+   WCAG AA: Text mindestens 4,5:1, Ränder von Eingabefeldern und Knöpfen
+   (--color-control) mindestens 3:1. `npm run check:contrast` rechnet alle
+   Paletten nach. --color-border ist nur für Trennlinien. */
 :root {
 	--font: 'Atkinson Hyperlegible Next Variable', system-ui, sans-serif;
 	--font-mono: 'Atkinson Hyperlegible Mono Variable', ui-monospace, monospace;
@@ -25,11 +27,12 @@
 	--color-surface: #ffffff;
 	--color-text: #2b2320;
 	--color-text-dim: #6e625b;
-	--color-primary: #b4552d;
+	--color-primary: #b0532c;
 	--color-primary-text: #ffffff;
 	--color-border: #e5dcd3;
-	--color-ok: #3d8b4f;
-	--color-warn: #8a6a15;
+	--color-control: #a58566;
+	--color-ok: #367c46;
+	--color-warn: #896915;
 	--color-crit: #c0392b;
 	--term-bg: #14100e;
 	--term-text: #d6cfc7;
@@ -45,6 +48,7 @@
 	--color-primary: #e07a4a;
 	--color-primary-text: #1a1614;
 	--color-border: #3a322d;
+	--color-control: #827065;
 	--color-ok: #5cb872;
 	--color-warn: #d9b45b;
 	--color-crit: #e8837a;
@@ -62,6 +66,7 @@
 	--color-primary: #cba6f7;
 	--color-primary-text: #1e1e2e;
 	--color-border: #45475a;
+	--color-control: #8588a1;
 	--color-ok: #a6e3a1;
 	--color-warn: #f9e2af;
 	--color-crit: #f38ba8;
@@ -75,12 +80,13 @@
 	--color-bg: #eff1f5;
 	--color-surface: #ffffff;
 	--color-text: #4c4f69;
-	--color-text-dim: #6c6f85;
+	--color-text-dim: #696c81;
 	--color-primary: #8839ef;
 	--color-primary-text: #ffffff;
 	--color-border: #ccd0da;
-	--color-ok: #40a02b;
-	--color-warn: #a06a0d;
+	--color-control: #808aa3;
+	--color-ok: #327c21;
+	--color-warn: #95630c;
 	--color-crit: #d20f39;
 	--term-bg: #1e1e2e;
 	--term-text: #cdd6f4;
@@ -93,12 +99,13 @@
 	--color-surface: #3b4252;
 	--color-text: #eceff4;
 	--color-text-dim: #b8c1d1;
-	--color-primary: #88c0d0;
+	--color-primary: #91c5d4;
 	--color-primary-text: #2e3440;
 	--color-border: #4c566a;
-	--color-ok: #a3be8c;
+	--color-control: #909bb0;
+	--color-ok: #abc497;
 	--color-warn: #ebcb8b;
-	--color-crit: #d08a92;
+	--color-crit: #e0b1b6;
 	--term-bg: #242933;
 	--term-text: #d8dee9;
 	--term-border: #434c5e;
@@ -110,12 +117,13 @@
 	--color-surface: #343746;
 	--color-text: #f8f8f2;
 	--color-text-dim: #a3aed6;
-	--color-primary: #bd93f9;
+	--color-primary: #c29bf9;
 	--color-primary-text: #282a36;
 	--color-border: #44475a;
+	--color-control: #888ca5;
 	--color-ok: #50fa7b;
 	--color-warn: #f1fa8c;
-	--color-crit: #ff6e6e;
+	--color-crit: #ff8d8d;
 	--term-bg: #21222c;
 	--term-text: #f8f8f2;
 	--term-border: #44475a;
@@ -127,12 +135,13 @@
 	--color-surface: #3c3836;
 	--color-text: #ebdbb2;
 	--color-text-dim: #bdae93;
-	--color-primary: #fe8019;
+	--color-primary: #fe933b;
 	--color-primary-text: #282828;
 	--color-border: #504945;
+	--color-control: #968b85;
 	--color-ok: #b8bb26;
 	--color-warn: #fabd2f;
-	--color-crit: #fb4934;
+	--color-crit: #fd9083;
 	--term-bg: #1d2021;
 	--term-text: #ebdbb2;
 	--term-border: #504945;
@@ -149,6 +158,7 @@
 		--color-primary: #e07a4a;
 		--color-primary-text: #1a1614;
 		--color-border: #3a322d;
+		--color-control: #827065;
 		--color-ok: #5cb872;
 		--color-warn: #d9b45b;
 		--color-crit: #e8837a;
@@ -200,6 +210,14 @@ button, .btn {
 	cursor: pointer;
 	width: 100%;
 }
+/* Gesperrte Knöpfe müssen gesperrt aussehen; !important, weil viele Knöpfe
+   ihre Farben im style-Attribut tragen */
+button:disabled {
+	background: transparent !important;
+	color: var(--color-text-dim) !important;
+	border: 1px dashed var(--color-control) !important;
+	cursor: not-allowed;
+}
 button:focus-visible, a:focus-visible, input:focus-visible {
 	outline: 3px solid var(--color-primary);
 	outline-offset: 2px;
@@ -210,7 +228,7 @@ input {
 	width: 100%;
 	padding: var(--space-3);
 	min-height: 44px;
-	border: 1px solid var(--color-border);
+	border: 1px solid var(--color-control);
 	border-radius: var(--radius);
 	background: var(--color-bg);
 	color: var(--color-text);
@@ -227,10 +245,12 @@ label { display: block; margin-bottom: var(--space-1); color: var(--color-text-d
 }
 
 .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; }
+/* Zustand auch an der Form erkennbar, nicht nur an der Farbe:
+   voll = läuft, Raute = Problem, Ring = gestoppt/unbekannt */
 .dot.running { background: var(--color-ok); }
-.dot.partial { background: var(--color-warn); }
-.dot.stopped { background: var(--color-crit); }
-.dot.unknown { background: var(--color-text-dim); }
+.dot.partial { background: var(--color-warn); border-radius: 1px; transform: rotate(45deg) scale(0.9); }
+.dot.stopped { border: 2.5px solid var(--color-crit); }
+.dot.unknown { border: 2.5px solid var(--color-text-dim); }
 
 /* Server-Kopf in der Übersicht: klar von den Stack-Zeilen abgesetzt */
 .server-head {
@@ -271,10 +291,10 @@ label { display: block; margin-bottom: var(--space-1); color: var(--color-text-d
 .term-line.ok { color: #7bc98a; }
 .term-line.err { color: #e8837a; }
 .term-line.warn { color: #d9b45b; }
-.term-line.dim { color: #7a6f66; }
+.term-line.dim { color: #998e85; }
 
 /* Läuft, aber Healthcheck schlägt an — bewusst nicht grün */
-.dot.unhealthy { background: var(--color-warn); }
+.dot.unhealthy { background: var(--color-warn); border-radius: 1px; transform: rotate(45deg) scale(0.9); }
 
 /* ── Breite Bildschirme: Platz nutzen statt Schlauch ──────────────────── */
 /* Server-Karten nebeneinander, sobald genug Platz da ist (auch Handy quer) */
@@ -309,3 +329,13 @@ label { display: block; margin-bottom: var(--space-1); color: var(--color-text-d
 /* Lange, ununterbrochene Zeichenketten (Digests, Pfade, Containernamen) dürfen
    die Karte nicht sprengen — sonst entsteht horizontaler Überlauf. */
 .card { overflow-wrap: anywhere; }
+
+/* Nur für Vorleseprogramme */
+.sr-only {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}

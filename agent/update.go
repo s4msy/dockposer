@@ -104,6 +104,9 @@ func handleUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer lock.Unlock()
+	if refuseForeign(w, r, dir) {
+		return
+	}
 
 	window := 90
 	if v, err := strconv.Atoi(r.URL.Query().Get("window")); err == nil && v >= 30 && v <= 600 {

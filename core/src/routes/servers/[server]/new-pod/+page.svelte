@@ -152,7 +152,7 @@ WantedBy=default.target
 						type="button"
 						aria-label={t('newpod.removeContainer')}
 						onclick={() => drafts.splice(i, 1)}
-						style="width: auto; min-height: 36px; padding: 0 var(--space-3); background: transparent; color: var(--color-text-dim); border: 1px solid var(--color-border);"
+						style="width: auto; min-height: 36px; padding: 0 var(--space-3); background: transparent; color: var(--color-text-dim); border: 1px solid var(--color-control);"
 					>✕</button>
 				{/if}
 			</div>

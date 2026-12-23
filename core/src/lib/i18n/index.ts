@@ -41,7 +41,7 @@ export function translator(locale: Locale) {
 		let text: string = table[key] ?? de[key] ?? key;
 		if (params) {
 			for (const [name, value] of Object.entries(params)) {
-				text = text.replaceAll(`{${name}}`, String(value));
+				text = text.replaceAll(`{${name}}`, () => String(value));
 			}
 		}
 		return text;

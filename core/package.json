@@ -12,31 +12,31 @@
     "check:contrast": "node scripts/contrast.js"
   },
   "dependencies": {
-    "@simplewebauthn/browser": "^13.3.0",
-    "@simplewebauthn/server": "^13.3.2",
+    "@simplewebauthn/browser": "^14.2.0",
+    "@simplewebauthn/server": "^14.2.1",
     "bcryptjs": "^3.0.3",
     "better-sqlite3": "^13.2.0",
     "drizzle-orm": "^0.45.4",
-    "jose": "^6.2.4",
+    "jose": "^6.3.1",
     "otpauth": "^9.5.1",
     "qrcode": "^1.5.4",
-    "web-push": "^3.6.7"
+    "web-push": "^4.0.0"
   },
   "devDependencies": {
     "@fontsource-variable/atkinson-hyperlegible-mono": "^5.3.1",
     "@fontsource-variable/atkinson-hyperlegible-next": "^5.3.1",
-    "@sveltejs/adapter-node": "^6.0.6",
-    "@sveltejs/kit": "^3.4.1",
-    "@sveltejs/vite-plugin-svelte": "^7.3.2",
+    "@sveltejs/adapter-node": "^6.0.8",
+    "@sveltejs/kit": "^3.7.0",
+    "@sveltejs/vite-plugin-svelte": "^7.4.0",
     "@types/better-sqlite3": "^9.6.0",
-    "@types/node": "^26.1.2",
+    "@types/node": "^26.6.12",
     "@types/qrcode": "^1.5.6",
     "@types/web-push": "^3.6.4",
     "drizzle-kit": "^0.31.11",
-    "svelte": "^5.59.2",
-    "svelte-check": "^4.7.8",
+    "svelte": "^5.63.0",
+    "svelte-check": "^4.8.2",
     "typescript": "^6.0.3",
-    "vite": "^8.3.8"
+    "vite": "^8.4.5"
   },
   "imports": {
     "#lib": "./src/lib/index.js",

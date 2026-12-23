@@ -5,6 +5,14 @@ import { isLocale, localeFromHeader } from '#lib/i18n/index.ts';
 
 export const init: ServerInit = async () => {
 	if (building) return;
+	// Lieber gar nicht starten als mit einer Fehlerseite, die nichts erklärt
+	if (!process.env.SESSION_SECRET) throw new Error('SESSION_SECRET fehlt — mit `openssl rand -hex 32` erzeugen');
+	if (!/^[0-9a-f]{64}$/i.test(process.env.ENCRYPTION_KEY ?? '')) {
+		throw new Error('ENCRYPTION_KEY fehlt oder ist nicht 64 Hex-Zeichen lang — mit `openssl rand -hex 32` erzeugen');
+	}
+	if (process.env.SESSION_SECRET.length < 32) {
+		console.warn('[start] SESSION_SECRET ist kurz — besser mit `openssl rand -hex 32` neu erzeugen');
+	}
 	// HMR-/Doppelstart-Schutz im Dev-Modus
 	const g = globalThis as typeof globalThis & { __dockposerAlertsStarted?: boolean };
 	if (g.__dockposerAlertsStarted) return;

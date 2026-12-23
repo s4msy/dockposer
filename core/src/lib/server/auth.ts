@@ -126,14 +126,25 @@ export function generateTotpSecret(username: string) {
 	return { encrypted: encrypt(totp.secret.base32), otpauthUrl: totp.toString() };
 }
 
-export function verifyTotp(encryptedSecret: string, code: string): boolean {
+// Zuletzt benutzter Zeitschritt je Benutzer: Jeder Code gilt für genau eine
+// Anmeldung. Wer ihn mitliest, kann ihn im 90-Sekunden-Fenster nicht erneut nutzen.
+const usedTotpSteps = new Map<number, number>();
+
+export function verifyTotp(encryptedSecret: string, code: string, onceForUser?: number): boolean {
 	const totp = new OTPAuth.TOTP({
 		algorithm: 'SHA1',
 		digits: 6,
 		period: 30,
 		secret: OTPAuth.Secret.fromBase32(decrypt(encryptedSecret))
 	});
-	return totp.validate({ token: code.replace(/\s/g, ''), window: 1 }) !== null;
+	const delta = totp.validate({ token: code.replace(/\s/g, ''), window: 1 });
+	if (delta === null) return false;
+	if (onceForUser !== undefined) {
+		const step = Math.floor(Date.now() / 30_000) + delta;
+		if (step <= (usedTotpSteps.get(onceForUser) ?? 0)) return false;
+		usedTotpSteps.set(onceForUser, step);
+	}
+	return true;
 }
 
 // ── Rate-Limiting (In-Memory-Bucket, reicht bei Single-Instance) ──

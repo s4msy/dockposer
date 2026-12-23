@@ -50,17 +50,44 @@ export interface RegistryCredential {
 	secret: string;
 }
 
+/** Gleiche Domain, z. B. registry-1.docker.io und auth.docker.io. IP-Adressen nur exakt. */
+function sameSite(a: string, b: string): boolean {
+	if (a === b) return true;
+	if (/^[\d.]+$|:/.test(a) || /^[\d.]+$|:/.test(b)) return false;
+	const site = (h: string) => h.split('.').slice(-2).join('.');
+	return site(a) === site(b);
+}
+
+/** JSON mit Obergrenze: Eine fremde Registry soll den Core nicht volllaufen lassen. */
+async function readJson(res: Response, max = 8_000_000): Promise<unknown> {
+	const chunks: Uint8Array[] = [];
+	let size = 0;
+	for await (const chunk of res.body ?? []) {
+		size += chunk.byteLength;
+		if (size > max) throw new Error('Antwort der Registry zu groß');
+		chunks.push(chunk);
+	}
+	return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+}
+
 /**
  * Holt einen Bearer-Token vom Auth-Endpunkt der Registry.
  * Ohne Credentials anonym (öffentliche Images), mit Credentials per Basic-Auth
  * — so machen es Docker Hub, GHCR, Quay und die Forgejo/Gitea-Registry.
  */
-async function fetchRegistryToken(wwwAuth: string, cred?: RegistryCredential): Promise<string | null> {
+async function fetchRegistryToken(wwwAuth: string, registryHost: string, cred?: RegistryCredential): Promise<string | null> {
 	// Beispiel: Bearer realm="https://auth.docker.io/token",service="registry.docker.io",scope="repository:library/nginx:pull"
 	const params: Record<string, string> = {};
 	for (const m of wwwAuth.matchAll(/(\w+)="([^"]*)"/g)) params[m[1]] = m[2];
 	if (!params.realm) return null;
 	const url = new URL(params.realm);
+	// Den Realm bestimmt die Registry. Zugangsdaten gehen deshalb nur
+	// verschlüsselt und nur an die Domain, für die sie hinterlegt sind.
+	if (url.protocol !== 'https:') return null;
+	if (cred && !sameSite(url.hostname, registryHost)) {
+		console.warn(`[registry] ${registryHost} verweist zur Anmeldung auf ${url.hostname} — Zugangsdaten nicht gesendet`);
+		cred = undefined;
+	}
 	if (params.service) url.searchParams.set('service', params.service);
 	if (params.scope) url.searchParams.set('scope', params.scope);
 
@@ -70,7 +97,7 @@ async function fetchRegistryToken(wwwAuth: string, cred?: RegistryCredential): P
 	}
 	const res = await fetch(url, { headers, signal: AbortSignal.timeout(10_000) });
 	if (!res.ok) return null;
-	const body = await res.json();
+	const body = (await readJson(res)) as { token?: string; access_token?: string };
 	return body.token ?? body.access_token ?? null;
 }
 
@@ -87,7 +114,7 @@ async function authedFetch(
 		if (res.status === 401) {
 			const wwwAuth = res.headers.get('www-authenticate') ?? '';
 			if (/^bearer/i.test(wwwAuth)) {
-				const token = await fetchRegistryToken(wwwAuth, cred);
+				const token = await fetchRegistryToken(wwwAuth, new URL(url).hostname, cred);
 				if (!token) return null; // ohne (gültige) Credentials → „Check nicht möglich"
 				res = await fetch(url, {
 					method,
@@ -140,9 +167,9 @@ export async function manifestChildDigests(ref: ImageRef, cred?: RegistryCredent
 	const res = await authedFetch(`https://${ref.host}/v2/${ref.repo}/manifests/${ref.tag}`, 'GET', cred);
 	if (!res) return [];
 	try {
-		const body = await res.json();
+		const body = (await readJson(res)) as { manifests?: { digest?: string }[] };
 		if (Array.isArray(body.manifests)) {
-			return body.manifests.map((m: { digest?: string }) => m.digest).filter(Boolean);
+			return body.manifests.map((m) => m.digest).filter((d): d is string => !!d);
 		}
 	} catch {
 		/* kein Index/Liste — dann gibt es keine Kinder */
@@ -192,7 +219,7 @@ export async function imageMeta(
 		config?: { digest?: string };
 	};
 	try {
-		manifest = await res.json();
+		manifest = (await readJson(res)) as typeof manifest;
 	} catch {
 		return null;
 	}
@@ -207,7 +234,7 @@ export async function imageMeta(
 		const inner = await authedFetch(`https://${ref.host}/v2/${ref.repo}/manifests/${pick.digest}`, 'GET', cred);
 		if (!inner) return null;
 		try {
-			manifest = await inner.json();
+			manifest = (await readJson(inner)) as typeof manifest;
 		} catch {
 			return null;
 		}
@@ -218,7 +245,7 @@ export async function imageMeta(
 	const blob = await authedFetch(`https://${ref.host}/v2/${ref.repo}/blobs/${configDigest}`, 'GET', cred, '*/*');
 	if (!blob) return null;
 	try {
-		const body = (await blob.json()) as {
+		const body = (await readJson(blob)) as {
 			created?: string;
 			config?: { Labels?: Record<string, string> };
 		};
@@ -226,7 +253,7 @@ export async function imageMeta(
 		const source = labels['org.opencontainers.image.source'];
 		return {
 			created: body.created,
-			version: labels['org.opencontainers.image.version'],
+			version: labels['org.opencontainers.image.version']?.slice(0, 64),
 			revision: labels['org.opencontainers.image.revision']?.slice(0, 12),
 			source,
 			releases: source ? releasesUrl(source) : undefined

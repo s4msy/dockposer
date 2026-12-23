@@ -122,7 +122,7 @@ func handleUpdate(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-cache")
 	w.WriteHeader(200)
 	emit := func(line string) {
-		fmt.Fprintf(w, "data: %s\n\n", line)
+		fmt.Fprintf(w, "data: %s\n\n", sseText(line))
 		f.Flush()
 	}
 	result := func(res string, extra map[string]any) {
@@ -402,8 +402,11 @@ func doRollback(ctx context.Context, dir string, w http.ResponseWriter, f http.F
 		return
 	}
 	emit("Starte auf gepinnten alten Digests neu …")
-	cf := filepath.Base(composeFile(dir))
-	exit := runStream(ctx, dir, w, f, "-f", cf, "-f", rollbackFile, "up", "-d")
+	var args []string
+	for _, cf := range append(stackFiles(dir), rollbackFile) {
+		args = append(args, "-f", cf)
+	}
+	exit := runStream(ctx, dir, w, f, append(args, "up", "-d")...)
 	if exit != 0 {
 		result("failed", map[string]any{"stage": "rollback", "reason": reason + " (Rollback-up fehlgeschlagen!)"})
 		return
@@ -436,6 +439,40 @@ func doRollback(ctx context.Context, dir string, w http.ResponseWriter, f http.F
 	}
 	emit("✓ Rollback aktiv — Stack läuft wieder auf altem Stand.")
 	result("rolled_back", map[string]any{"reason": reason, "old_digests": oldDigests})
+}
+
+// stackFiles: die Compose-Dateien, die Compose hier ohne `-f` verwenden würde.
+//
+// Mit `-f` schaltet Compose seine eigene Suche ab. Nur die Hauptdatei zu nennen,
+// ließ beim Rollback die Override-Datei weg — samt Volumes und Ports, die dort
+// stehen. Die Dienste liefen danach ohne ihre Daten.
+func stackFiles(dir string) []string {
+	// COMPOSE_FILE in der .env ersetzt die Suche vollständig
+	if b, err := os.ReadFile(filepath.Join(dir, ".env")); err == nil {
+		vars := map[string]string{}
+		for _, line := range nonEmptyLines(string(b)) {
+			k, v, ok := strings.Cut(strings.TrimPrefix(strings.TrimSpace(line), "export "), "=")
+			if ok {
+				v, _, _ = strings.Cut(v, " #")
+				vars[strings.TrimSpace(k)] = strings.Trim(strings.TrimSpace(v), `"'`)
+			}
+		}
+		if list := vars["COMPOSE_FILE"]; list != "" {
+			sep := vars["COMPOSE_PATH_SEPARATOR"]
+			if sep == "" {
+				sep = ":"
+			}
+			return strings.Split(list, sep)
+		}
+	}
+	files := []string{filepath.Base(composeFile(dir))}
+	// Gleiche Reihenfolge wie Compose: der erste Treffer zählt
+	for _, n := range []string{"compose.override.yml", "compose.override.yaml", "docker-compose.override.yml", "docker-compose.override.yaml"} {
+		if fileExists(filepath.Join(dir, n)) {
+			return append(files, n)
+		}
+	}
+	return files
 }
 
 // runStream führt `docker compose <args>` aus und streamt die Ausgabe in den

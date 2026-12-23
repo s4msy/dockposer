@@ -123,15 +123,22 @@ export async function agentStream(
 	baseUrl: string,
 	token: string,
 	path: string,
-	method: 'GET' | 'POST' = 'POST'
+	method: 'GET' | 'POST' = 'POST',
+	/** So lange darf der Agent bis zur Antwort brauchen; der Stream danach ist unbegrenzt */
+	answerWithinMs?: number
 ): Promise<Response> {
 	const url = baseUrl.replace(/\/$/, '') + path;
+	const abort = new AbortController();
+	const timer = answerWithinMs ? setTimeout(() => abort.abort(), answerWithinMs) : undefined;
 	const res = await fetch(url, {
 		method,
-		headers: { Authorization: `Bearer ${token}` }
-	}).catch((e) => {
-		throw new AgentError(`Agent nicht erreichbar: ${e?.cause?.code ?? e.message}`);
-	});
+		headers: { Authorization: `Bearer ${token}` },
+		signal: abort.signal
+	})
+		.catch((e) => {
+			throw new AgentError(`Agent nicht erreichbar: ${e?.cause?.code ?? e.message}`);
+		})
+		.finally(() => clearTimeout(timer));
 	if (!res.ok || !res.body) {
 		// Die Begründung des Agents mitgeben — „404" allein sagt nicht, was fehlt
 		const detail = await res

@@ -38,7 +38,7 @@ Feature bloat is the documented cause of death for half the competition. Anythin
 
 ## Screenshots
 
-All screenshots are from a phone — that is the primary target. Detail views also work on desktop.
+All screenshots are from a phone — that is the primary target. On a wide screen the overview becomes a table.
 
 <table>
   <tr>
@@ -173,6 +173,9 @@ Agents hold no state beyond their config file. If an agent dies, everything keep
 - The core runs as an unprivileged user (uid 1000) and loads nothing from third-party servers — fonts are bundled
 - Agent tokens, TOTP secrets, registry credentials and Git remotes are encrypted at rest (AES-256-GCM) with `ENCRYPTION_KEY`
 - Rate limiting on login and TOTP endpoints. Behind a reverse proxy, set `ADDRESS_HEADER` (see `.env.example`) so the limit counts per client instead of for everyone together
+- `/setup` is open until the first account exists — create it right after the first start, before the address is public
+- Each TOTP code works for one login only
+- Registry credentials are only sent over HTTPS and only to the registry's own domain
 - With `--pods-rootful` the agent runs as root. Files in the rootless Quadlet folder are still accessed with that user's own file permissions
 - The core talks to agents over plain HTTP unless you give it an `https://` URL — use a VPN (WireGuard) or TLS between machines, otherwise the token travels unencrypted
 - The agent only exposes files you allow-list, only directly inside stack folders, and rejects path traversal
@@ -184,7 +187,6 @@ Agents hold no state beyond their config file. If an agent dies, everything keep
 ## Documentation
 
 - [`agent/README.md`](agent/README.md) — agent installation, `--listen`, firewall, editable config files, Git backend, private registries, troubleshooting
-- [`docs/architektur.md`](docs/architektur.md) — full architecture and design decisions (German)
 
 ---
 

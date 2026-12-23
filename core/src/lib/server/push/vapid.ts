@@ -1,4 +1,4 @@
-import webpush from 'web-push';
+import * as webpush from 'web-push';
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'fs';
 import { dirname, join } from 'path';
 
@@ -19,7 +19,11 @@ if (existsSync(keyPath)) {
 	console.log('[push] Neue VAPID-Keys generiert →', keyPath);
 }
 
-webpush.setVapidDetails(process.env.VAPID_SUBJECT ?? 'mailto:admin@localhost', keys.publicKey, keys.privateKey);
+// Kontaktangabe für die Push-Dienste. Apple lehnt localhost-Adressen ab — die
+// eigene Adresse der Instanz ist immer gültig, sobald sie über HTTPS läuft.
+const origin = process.env.ORIGIN ?? '';
+const subject = process.env.VAPID_SUBJECT || (origin.startsWith('https://') ? origin : 'mailto:admin@localhost');
+webpush.setVapidDetails(subject, keys.publicKey, keys.privateKey);
 
 export const vapidPublicKey = keys.publicKey;
 export { webpush };

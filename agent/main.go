@@ -25,13 +25,14 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 )
 
-const version = "0.9.6"
+const version = "0.9.7"
 
 var (
 	token      string
@@ -1015,7 +1016,10 @@ func action(args ...string) http.HandlerFunc {
 			return
 		}
 
-		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Minute)
+		// Nicht am Zuhörer hängen: Schließt jemand den Tab oder startet hier den
+		// Proxy neu, über den er zusieht, würde Compose sonst mittendrin beendet
+		// und der Stack bliebe halb gestartet liegen.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 15*time.Minute)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, "docker", append([]string{"compose"}, args...)...)
 		cmd.Dir = dir
@@ -1193,6 +1197,10 @@ func handleLogs(w http.ResponseWriter, r *http.Request) {
 	if tail == "" {
 		tail = "200"
 	}
+	if _, err := strconv.Atoi(tail); err != nil {
+		httpErr(w, 400, "ungültiger tail-Wert")
+		return
+	}
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "docker", "logs", "--tail", tail, "--follow", id)
@@ -1208,17 +1216,30 @@ type sseWriter struct {
 	b  bytes.Buffer
 }
 
+// Ein Container, der endlos ohne Zeilenumbruch schreibt, darf den Agent nicht
+// volllaufen lassen — ab dieser Länge wird umbrochen.
+const maxLine = 64 << 10
+
+// sseText hält Text in seiner Zeile: Auch ein einzelnes \r beendet in SSE eine
+// Zeile. Ein Container könnte sonst über seine Logs eigene Ereignisse einschleusen.
+func sseText(s string) string {
+	return strings.NewReplacer("\r", " ", "\n", " ").Replace(s)
+}
+
 func (s *sseWriter) Write(p []byte) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.b.Write(p)
 	for {
 		line, err := s.b.ReadString('\n')
-		if err != nil {
+		if err != nil && len(line) < maxLine {
 			s.b.WriteString(line) // unvollständige Zeile zurücklegen
 			break
 		}
-		fmt.Fprintf(s.w, "data: %s\n\n", strings.TrimRight(line, "\r\n"))
+		fmt.Fprintf(s.w, "data: %s\n\n", sseText(strings.TrimRight(line, "\r\n")))
+		if err != nil {
+			break
+		}
 	}
 	s.f.Flush()
 	return len(p), nil

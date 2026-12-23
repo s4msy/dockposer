@@ -2,8 +2,8 @@
 // Reconnect mit Backoff, Offline-Erkennung nach 3 Fehlversuchen, Disk-Poll 60s.
 // Läuft als Singleton im Core-Prozess (Start über hooks.server.ts init).
 import { db } from '#lib/server/db/index.ts';
-import { servers } from '#lib/server/db/schema.ts';
-import { eq } from 'drizzle-orm';
+import { alerts, servers } from '#lib/server/db/schema.ts';
+import { eq, lt } from 'drizzle-orm';
 import { decrypt } from '#lib/server/crypto.ts';
 import { agentStream, checkHealth } from '#lib/server/agents/client.ts';
 import { engine, type DockerEvent } from './engine';
@@ -12,8 +12,23 @@ const RECONNECT_MIN_MS = 5_000;
 const RECONNECT_MAX_MS = 60_000;
 const DISK_POLL_MS = 60_000;
 const SERVER_REFRESH_MS = 30_000;
+// Der Agent meldet sich alle 20 s. Fällt ein Server hart aus (Strom, Netz),
+// kommt kein Verbindungsende an — ohne diese Grenze fiele das erst nach Minuten auf.
+const SILENCE_MS = 60_000;
+const ALERT_RETENTION_DAYS = 90;
 
 const activeLoops = new Map<number, AbortController>();
+
+async function readWithin(reader: ReadableStreamDefaultReader<Uint8Array>, ms: number) {
+	let timer: ReturnType<typeof setTimeout>;
+	const silence = new Promise<never>((_, reject) => {
+		timer = setTimeout(() => {
+			reject(new Error('Agent meldet sich nicht mehr'));
+			reader.cancel().catch(() => {});
+		}, ms);
+	});
+	return Promise.race([reader.read(), silence]).finally(() => clearTimeout(timer));
+}
 
 async function listenLoop(serverId: number) {
 	let fails = 0;
@@ -31,7 +46,7 @@ async function listenLoop(serverId: number) {
 
 		let connectedAt = 0;
 		try {
-			const res = await agentStream(server.baseUrl, decrypt(server.agentTokenEnc), '/v1/events', 'GET');
+			const res = await agentStream(server.baseUrl, decrypt(server.agentTokenEnc), '/v1/events', 'GET', 15_000);
 			// Verbunden: Status pflegen, ggf. Offline-Alert auflösen
 			connectedAt = Date.now();
 			fails = 0;
@@ -47,11 +62,12 @@ async function listenLoop(serverId: number) {
 			const decoder = new TextDecoder();
 			let buf = '';
 			for (;;) {
-				const { done, value } = await reader.read();
+				const { done, value } = await readWithin(reader, SILENCE_MS);
 				if (done || abort.signal.aborted) break;
 				buf += decoder.decode(value, { stream: true });
 				const parts = buf.split('\n\n');
 				buf = parts.pop() ?? '';
+				if (buf.length > 1_000_000) throw new Error('Ereignis zu groß');
 				for (const part of parts) {
 					for (const line of part.split('\n')) {
 						if (!line.startsWith('data: ')) continue; // ": heartbeat"-Kommentarzeilen ignorieren
@@ -141,6 +157,12 @@ export async function startAlertSystem() {
 	await engine.ensureDefaultRules();
 	const { initPushDispatcher } = await import('#lib/server/push/dispatch.ts');
 	initPushDispatcher();
+	// Erledigte Meldungen nicht ewig aufheben
+	const cleanup = () =>
+		db.delete(alerts).where(lt(alerts.resolvedAt, new Date(Date.now() - ALERT_RETENTION_DAYS * 86_400_000)))
+			.catch((e: unknown) => console.error('[alerts] Aufräumen fehlgeschlagen:', e));
+	void cleanup();
+	setInterval(() => void cleanup(), 86_400_000).unref();
 	const all = await db.select({ id: servers.id }).from(servers);
 	for (const { id } of all) {
 		listenLoop(id).catch((e) => console.error('[alerts] Loop-Fehler:', e));

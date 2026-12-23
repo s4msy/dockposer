@@ -31,7 +31,7 @@ export const actions: Actions = {
 		}
 		if (user.totpEnabled && user.totpSecret) {
 			if (!totpCode) return fail(400, { needTotp: true, username });
-			if (!verifyTotp(user.totpSecret, totpCode)) {
+			if (!verifyTotp(user.totpSecret, totpCode, user.id)) {
 				return fail(400, { error: t('login.totpInvalid'), needTotp: true, username });
 			}
 		}

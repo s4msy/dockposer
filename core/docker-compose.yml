@@ -14,6 +14,7 @@ services:
       # Zeitzone: bestimmt, wann tägliche Wartungsfenster greifen. Ohne sie UTC.
       - TZ=${TZ:-UTC}
       - PUSH_HEARTBEAT_DAYS=${PUSH_HEARTBEAT_DAYS:-7}
+      - UPDATE_CHECK_HOURS=${UPDATE_CHECK_HOURS:-6}
       # Echte Client-IP hinter dem Reverse-Proxy (siehe .env.example)
       - ADDRESS_HEADER=${ADDRESS_HEADER:-}
       - XFF_DEPTH=${XFF_DEPTH:-1}

@@ -10,7 +10,9 @@ import { checkStackUpdates, type UpdateEntry } from './checker';
 import { recordUpdateRun } from './run';
 import { syncUpdateAlert, clearUpdateAlert } from './notify';
 
-const CHECK_INTERVAL_MS = Number(process.env.UPDATE_CHECK_HOURS ?? 6) * 3_600_000;
+// Leer, 0 oder Unsinn ergäbe ein Intervall von 0 ms — Dauerfeuer auf die Registries
+const hours = Number(process.env.UPDATE_CHECK_HOURS);
+const CHECK_INTERVAL_MS = (hours >= 1 ? Math.min(hours, 168) : 6) * 3_600_000;
 const INITIAL_DELAY_MS = 90_000;
 
 async function runPolicyUpdate(server: typeof servers.$inferSelect, stackName: string, kind: StackKind) {

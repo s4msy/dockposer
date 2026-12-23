@@ -599,7 +599,8 @@ func podAction(verb string) http.HandlerFunc {
 		if def.PodUnit != "" {
 			units = append([]string{def.PodUnit}, units...)
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Minute)
+		// wie bei Stacks: läuft weiter, auch wenn der Zuhörer geht
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Minute)
 		defer cancel()
 		sctl := def.Scope.systemctlCmd()
 		script := sctl + " daemon-reload && " + sctl + " " + verb + " " + strings.Join(quoteAll(units), " ") +

@@ -26,10 +26,15 @@ export const actions: Actions = {
 		if (username.length < 2) return fail(400, { error: t('setup.usernameShort') });
 		if (password.length < 12) return fail(400, { error: t('setup.passwordShort') });
 
-		const [user] = await db
-			.insert(users)
-			.values({ username, passwordHash: await hashPassword(password) })
-			.returning();
+		// Prüfen und Anlegen in einem Schritt: Das Hashen davor dauert, zwei
+		// gleichzeitige Anfragen ergäben sonst zwei Konten.
+		const passwordHash = await hashPassword(password);
+		const user = db.transaction((tx) =>
+			tx.select({ id: users.id }).from(users).limit(1).get()
+				? undefined
+				: tx.insert(users).values({ username, passwordHash }).returning().get()
+		);
+		if (!user) redirect(303, '/login');
 		await createSession(cookies, user.id, {
 			userAgent: request.headers.get('user-agent') ?? undefined,
 			ip: getClientAddress()

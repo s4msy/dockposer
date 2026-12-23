@@ -8,7 +8,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "db:generate": "drizzle-kit generate",
-    "check": "svelte-check --threshold error",
+    "check": "svelte-check --fail-on-warnings",
     "check:contrast": "node scripts/contrast.js"
   },
   "dependencies": {

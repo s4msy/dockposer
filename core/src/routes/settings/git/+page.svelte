@@ -69,7 +69,7 @@
 
 		{#if server.status?.git_installed !== false && !server.error}
 			{#if expanded === server.key}
-				<form method="POST" action="?/setup" use:enhance={() => async ({ update }) => update({ reset: false })}>
+				<form method="POST" action="?/setup" {@attach enhance(() => async ({ update }) => update({ reset: false }))}>
 					<label for="remote-{server.key}">{t('git.remoteLabel')}</label>
 					<input
 						id="remote-{server.key}"
@@ -101,7 +101,7 @@
 					<button>{server.status?.is_repo ? t('git.apply') : t('git.setUpRepo')}</button>
 				</form>
 				{#if server.hasStoredRemote}
-					<form method="POST" action="?/clearRemote" use:enhance style="margin-top: var(--space-2);">
+					<form method="POST" action="?/clearRemote" {@attach enhance()} style="margin-top: var(--space-2);">
 						<input type="hidden" name="id" value={server.id} />
 						<button style="background: transparent; color: var(--color-crit); border: 1px solid var(--color-crit);">{t('git.clearRemote')}</button>
 					</form>

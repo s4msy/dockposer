@@ -27,8 +27,10 @@
 	};
 	let busy = $state<string | null>(null);
 	let logSource = $state<{ container: string; abort: AbortController } | null>(null);
+	// svelte-ignore state_referenced_locally — Entwurf: Nachladen darf Getipptes nicht überschreiben
 	let editorContent = $state(data.compose?.content ?? '');
 	let outputEl = $state<HTMLElement | null>(null);
+	// svelte-ignore state_referenced_locally — Startwert, danach aktualisiert das Polling
 	let containers = $state(data.containers);
 	let sshCopied = $state(false);
 	const driftServices = $derived.by(() => {
@@ -317,7 +319,7 @@
 		{/if}
 		<p style="margin: var(--space-1) 0 0; color: var(--color-text-dim);">{t('stack.driftHint')}</p>
 
-		<form method="POST" action="?/driftDetails" use:enhance style="margin-top: var(--space-2);">
+		<form method="POST" action="?/driftDetails" {@attach enhance()} style="margin-top: var(--space-2);">
 			<button style="width: auto; min-height: 36px; padding: var(--space-1) var(--space-3); background: transparent; color: var(--color-primary); border: 1px solid var(--color-primary);">
 				{t('stack.driftWhy')}
 			</button>
@@ -326,7 +328,7 @@
 		{#if form?.driftError}<div class="alert-error" role="alert" style="margin-top: var(--space-2);">{form.driftError}</div>{/if}
 
 		{#if form?.driftDebug}
-			{@const d = form.driftDebug}
+			{const d = $derived(form.driftDebug)}
 			<div style="margin-top: var(--space-3); font-size: 0.85rem;">
 				<strong>{t('stack.driftDiag')}</strong>
 				<dl style="display: grid; grid-template-columns: auto 1fr; gap: var(--space-1) var(--space-3); margin: var(--space-2) 0;">
@@ -356,8 +358,8 @@
 					</thead>
 					<tbody>
 						{#each Object.keys({ ...d.expected_hashes, ...d.actual_hashes }).sort() as svc (svc)}
-							{@const exp = d.expected_hashes[svc] ?? ''}
-							{@const act = d.actual_hashes[svc] ?? ''}
+							{const exp = $derived(d.expected_hashes[svc] ?? '')}
+							{const act = $derived(d.actual_hashes[svc] ?? '')}
 							<tr style="border-top: 1px solid var(--color-border); color: {exp && act && exp !== act ? 'var(--color-warn)' : 'inherit'};">
 								<td style="padding: var(--space-1) 0;">{svc}</td>
 								<td>{exp ? exp.slice(0, 12) : '—'}</td>
@@ -384,7 +386,7 @@
 				{form.pinRemoved ? t('stack.pinRemoved') : t('stack.pinNone')}
 			</p>
 		{/if}
-		<form method="POST" action="?/removePin" use:enhance style="margin-top: var(--space-2);">
+		<form method="POST" action="?/removePin" {@attach enhance()} style="margin-top: var(--space-2);">
 			<button style="width: auto; min-height: 36px; padding: var(--space-1) var(--space-3); background: transparent; color: var(--color-primary); border: 1px solid var(--color-primary);">
 				{t('stack.pinRemove')}
 			</button>
@@ -472,7 +474,7 @@
 			</small>
 		{/if}
 
-		<form method="POST" action="?/toggleGit" use:enhance style="margin: var(--space-2) 0; display: flex; align-items: center; gap: var(--space-2);">
+		<form method="POST" action="?/toggleGit" {@attach enhance()} style="margin: var(--space-2) 0; display: flex; align-items: center; gap: var(--space-2);">
 			<button style="width: auto; flex-shrink: 0; white-space: nowrap; min-height: 36px; padding: var(--space-1) var(--space-3); background: transparent; color: {data.gitTracking ? 'var(--color-ok)' : 'var(--color-text-dim)'}; border: 1px solid currentColor;">
 				{data.gitTracking ? t('stack.gitOn') : t('stack.gitOff')}
 			</button>
@@ -487,7 +489,7 @@
 			</p>
 		{/if}
 
-		<form method="POST" action="?/saveCompose" use:enhance={() => async ({ update }) => update({ reset: false })}>
+		<form method="POST" action="?/saveCompose" {@attach enhance(() => async ({ update }) => update({ reset: false }))}>
 			<CodeEditor
 				name="content"
 				bind:value={editorContent}
@@ -526,7 +528,7 @@
 
 			<div style="display: flex; flex-wrap: wrap; gap: var(--space-2); margin-bottom: var(--space-3);">
 				{#each data.editableFiles as f (f.name)}
-					<form method="POST" action="?/loadFile" use:enhance style="width: auto;">
+					<form method="POST" action="?/loadFile" {@attach enhance()} style="width: auto;">
 						<input type="hidden" name="fileName" value={f.name} />
 						<button
 							style="width: auto; min-height: 36px; padding: var(--space-1) var(--space-3);
@@ -540,7 +542,7 @@
 			</div>
 
 			{#if form?.fileLoaded}
-				<form method="POST" action="?/saveFile" use:enhance={() => async ({ update }) => update({ reset: false })}>
+				<form method="POST" action="?/saveFile" {@attach enhance(() => async ({ update }) => update({ reset: false }))}>
 					<input type="hidden" name="fileName" value={form.fileName} />
 					<label for="fileContent"><code>{form.fileName}</code>{#if !form.fileExists} — {t('stack.fileNotYet')}{/if}</label>
 					<CodeEditor
@@ -572,7 +574,7 @@
 				{t('stack.deleteHint', { name: data.name })}
 			</p>
 			{#if form?.deleteError}<div class="alert-error" role="alert">{form.deleteError}</div>{/if}
-			<form method="POST" action="?/deleteStack" use:enhance>
+			<form method="POST" action="?/deleteStack" {@attach enhance()}>
 				<label for="confirmName">{t('stack.deleteConfirmLabel', { name: data.name })}</label>
 				<input id="confirmName" name="confirmName" bind:value={confirmName} autocomplete="off" placeholder={data.name} />
 				<button

@@ -21,10 +21,10 @@
 	<form
 		method="POST"
 		action="?/resolveAll"
-		use:enhance={() => {
-			if (!confirm(t('alerts.confirmResolveAll', { count: data.open.length }))) return () => {};
+		{@attach enhance(({ cancel }) => {
+			if (!confirm(t('alerts.confirmResolveAll', { count: data.open.length }))) return cancel();
 			return async ({ update }) => update();
-		}}
+		})}
 		style="margin-bottom: var(--space-3);"
 	>
 		<button style="background: transparent; color: var(--color-text-dim); border: 1px solid var(--color-control);">
@@ -57,12 +57,12 @@
 		{/if}
 		<div style="display: flex; gap: var(--space-2);">
 			{#if !alert.acknowledgedAt}
-				<form method="POST" action="?/ack" use:enhance style="flex: 1;">
+				<form method="POST" action="?/ack" {@attach enhance()} style="flex: 1;">
 					<input type="hidden" name="id" value={alert.id} />
 					<button style="background: transparent; color: var(--color-primary); border: 1px solid var(--color-primary);">{t('alerts.ack')}</button>
 				</form>
 			{/if}
-			<form method="POST" action="?/resolve" use:enhance style="flex: 1;">
+			<form method="POST" action="?/resolve" {@attach enhance()} style="flex: 1;">
 				<input type="hidden" name="id" value={alert.id} />
 				<button>{t('alerts.resolve')}</button>
 			</form>
@@ -73,7 +73,7 @@
 {#if data.resolved.length > 0}
 	<h1 style="font-size: 1.1rem;">{t('alerts.recentlyResolved')}</h1>
 	{#each data.resolved as alert (alert.id)}
-		{@const recovery = alert.messageKey?.startsWith('alert.recovered')}
+		{const recovery = $derived(alert.messageKey?.startsWith('alert.recovered'))}
 		<div class="card" style="background: transparent;{recovery ? ' border-left: 3px solid var(--color-ok);' : ''}">
 			{#if recovery}<span style="color: var(--color-ok);" aria-hidden="true">✓ </span>{/if}{alert.message}
 			<small style="color: var(--color-text-dim); display: block;">

@@ -12,6 +12,7 @@
 	// nicht angefasst wurde — danach gehört der Text dem Menschen.
 	type Kind = 'pod' | 'single';
 	let kind = $state<Kind>('pod');
+	// svelte-ignore state_referenced_locally — nur Startwert, danach Entwurf
 	let name = $state(form?.name ?? '');
 	const n = $derived(name.trim() || 'NAME');
 
@@ -92,6 +93,7 @@ WantedBy=default.target
 	}
 
 	// Rootless (Benutzer) oder rootful (root) — nur zur Wahl, wenn der Agent beides bedient
+	// svelte-ignore state_referenced_locally — nur Startwert, danach Auswahl
 	let scope = $state<'user' | 'root'>(form?.scope === 'root' ? 'root' : 'user');
 	$effect(() => {
 		if (!data.scopes.some((s) => s.name === scope) && data.scopes[0]) scope = data.scopes[0].name;
@@ -105,7 +107,7 @@ WantedBy=default.target
 	<div class="alert-error" role="alert" style="white-space: pre-wrap; overflow-wrap: anywhere;">{form.error}</div>
 {/if}
 
-<form method="POST" class="card" use:enhance={() => async ({ update }) => update({ reset: false })}>
+<form method="POST" class="card" {@attach enhance(() => async ({ update }) => update({ reset: false }))}>
 	<label for="name">{t('newpod.nameLabel')}</label>
 	<input id="name" name="name" placeholder={t('newpod.namePlaceholder')} required autocomplete="off" bind:value={name} />
 

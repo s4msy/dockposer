@@ -65,7 +65,7 @@
 		{/if}
 
 		<div style="display: flex; gap: var(--space-2);">
-			<form method="POST" action="?/test" use:enhance style="flex: 1;">
+			<form method="POST" action="?/test" {@attach enhance()} style="flex: 1;">
 				<input type="hidden" name="id" value={cred.id} />
 				<button style="background: transparent; color: var(--color-primary); border: 1px solid var(--color-primary);">{t('common.test')}</button>
 			</form>
@@ -76,10 +76,10 @@
 			<form
 				method="POST"
 				action="?/remove"
-				use:enhance={() => {
-					if (!confirm(t('reg.confirmRemove', { host: cred.host }))) return () => {};
+				{@attach enhance(({ cancel }) => {
+					if (!confirm(t('reg.confirmRemove', { host: cred.host }))) return cancel();
 					return async ({ update }) => update();
-				}}
+				})}
 				style="flex: 1;"
 			>
 				<input type="hidden" name="id" value={cred.id} />
@@ -106,7 +106,7 @@
 {/if}
 
 {#if showAdd}
-	<form method="POST" action="?/save" class="card" use:enhance={() => async ({ update }) => update({ reset: false })}>
+	<form method="POST" action="?/save" class="card" {@attach enhance(() => async ({ update }) => update({ reset: false }))}>
 		<label for="host">{t('reg.host')}</label>
 		<input id="host" name="host" value={prefill} placeholder="git.example.com" required autocomplete="off" />
 

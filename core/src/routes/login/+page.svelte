@@ -39,7 +39,7 @@
 {/if}
 
 <!-- reset:false — beim TOTP-Schritt bleiben Benutzername und Passwort erhalten -->
-<form method="POST" class="card" use:enhance={() => async ({ update }) => update({ reset: false })}>
+<form method="POST" class="card" {@attach enhance(() => async ({ update }) => update({ reset: false }))}>
 	<label for="username">{t('login.username')}</label>
 	<input id="username" name="username" autocomplete="username" required />
 

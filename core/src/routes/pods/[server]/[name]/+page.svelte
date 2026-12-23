@@ -24,6 +24,7 @@
 	let outputEl = $state<HTMLElement | null>(null);
 	let busy = $state<string | null>(null);
 	let logSource = $state<{ container: string; abort: AbortController } | null>(null);
+	// svelte-ignore state_referenced_locally — Startwert, danach aktualisiert das Polling
 	let containers = $state(data.containers);
 	let stats = $state<Record<string, { cpu: string; mem: string }>>({});
 
@@ -393,7 +394,7 @@
 	checkError={form && 'checkError' in form ? (form.checkError ?? null) : null}
 >
 	{#snippet automation()}
-		<form method="POST" action={`?/setTimer${scopeQ}`} use:enhance style="margin-top: var(--space-3); display: flex; gap: var(--space-2); align-items: center;">
+		<form method="POST" action={`?/setTimer${scopeQ}`} {@attach enhance()} style="margin-top: var(--space-3); display: flex; gap: var(--space-2); align-items: center;">
 			<input type="hidden" name="enabled" value={data.timer?.enabled ? '0' : '1'} />
 			<span style="flex: 1;">
 				{t('pod.autoTimer')}
@@ -423,7 +424,7 @@
 	{#if data.filesError}
 		<div class="alert-error" role="alert" style="margin-top: var(--space-2);">{t('pod.filesUnavailable', { msg: data.filesError })}</div>
 	{:else if !data.agentOffline}
-		<form method="POST" action={`?/toggleGit${scopeQ}`} use:enhance style="margin: var(--space-2) 0; display: flex; align-items: center; gap: var(--space-2);">
+		<form method="POST" action={`?/toggleGit${scopeQ}`} {@attach enhance()} style="margin: var(--space-2) 0; display: flex; align-items: center; gap: var(--space-2);">
 			<button style="width: auto; flex-shrink: 0; white-space: nowrap; min-height: 36px; padding: var(--space-1) var(--space-3); background: transparent; color: {data.gitTracking ? 'var(--color-ok)' : 'var(--color-text-dim)'}; border: 1px solid currentColor;">
 				{data.gitTracking ? t('stack.gitOn') : t('stack.gitOff')}
 			</button>
@@ -433,8 +434,7 @@
 		<div style="display: flex; flex-wrap: wrap; gap: var(--space-2); margin: var(--space-2) 0 var(--space-3);">
 			{#each data.files as f (f.name)}
 				<button
-					class="file-tab"
-					class:active={selected === f.name}
+					class={['file-tab', { active: selected === f.name }]}
 					onclick={() => select(f.name)}
 				>{f.name}{#if f.secret}&nbsp;🔒{/if}</button>
 			{/each}
@@ -490,13 +490,13 @@
 				</small>
 			{/if}
 			{#if secretLocked}
-				<form method="POST" action={`?/loadFile${scopeQ}`} use:enhance={() => async ({ update }) => update({ reset: false })}>
+				<form method="POST" action={`?/loadFile${scopeQ}`} {@attach enhance(() => async ({ update }) => update({ reset: false }))}>
 					<input type="hidden" name="fileName" value={selected} />
 					<p style="color: var(--color-text-dim);">{t('pod.secretHidden')}</p>
 					<button style="width: auto;">{t('pod.showSecret')}</button>
 				</form>
 			{:else}
-				<form method="POST" action={`?/saveFile${scopeQ}`} use:enhance={() => async ({ update }) => update({ reset: false })}>
+				<form method="POST" action={`?/saveFile${scopeQ}`} {@attach enhance(() => async ({ update }) => update({ reset: false }))}>
 					<input type="hidden" name="fileName" value={selected} />
 					<CodeEditor name="content" bind:value={editorContent} fileName={selected} rows={14} />
 					<div style="display: flex; gap: var(--space-2); margin-top: var(--space-2);">
@@ -507,10 +507,10 @@
 					<form
 						method="POST"
 						action={`?/deleteFile${scopeQ}`}
-						use:enhance={({ cancel }) => {
+						{@attach enhance(({ cancel }) => {
 							if (!confirm(t('pod.confirmDeleteFile', { file: selected ?? '' }))) cancel();
 							return async ({ update }) => update({ reset: false });
-						}}
+						})}
 						style="margin-top: var(--space-2);"
 					>
 						<input type="hidden" name="fileName" value={selected} />
@@ -540,7 +540,7 @@
 		{:else}
 			<p style="color: var(--color-text-dim);">{t('pod.deleteHint', { name: data.name })}</p>
 			{#if form && 'deleteError' in form && form.deleteError}<div class="alert-error" role="alert">{form.deleteError}</div>{/if}
-			<form method="POST" action={`?/deletePod${scopeQ}`} use:enhance>
+			<form method="POST" action={`?/deletePod${scopeQ}`} {@attach enhance()}>
 				<label for="confirmName">{t('stack.deleteConfirmLabel', { name: data.name })}</label>
 				<input id="confirmName" name="confirmName" bind:value={confirmName} autocomplete="off" placeholder={data.name} />
 				<button disabled={confirmName !== data.name} style="background: var(--color-crit);">{t('stack.deleteConfirmBtn')}</button>

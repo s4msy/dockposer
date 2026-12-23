@@ -48,12 +48,12 @@
 			</p>
 		{/if}
 
-		<form method="POST" action="?/test" use:enhance>
+		<form method="POST" action="?/test" {@attach enhance()}>
 			<input type="hidden" name="id" value={server.id} />
 			<button>{t('servers.testConnection')}</button>
 		</form>
 
-		<form method="POST" action="?/setSsh" use:enhance style="display: flex; gap: var(--space-2); align-items: flex-end; margin-top: var(--space-2);">
+		<form method="POST" action="?/setSsh" {@attach enhance()} style="display: flex; gap: var(--space-2); align-items: flex-end; margin-top: var(--space-2);">
 			<input type="hidden" name="id" value={server.id} />
 			<div style="flex: 1;">
 				<label for="ssh-{server.id}">{t('servers.sshUrlLabel')}</label>
@@ -65,7 +65,7 @@
 
 		<details style="margin-top: var(--space-2);">
 			<summary>{t('servers.editConfig')}</summary>
-			<form method="POST" action="?/edit" use:enhance>
+			<form method="POST" action="?/edit" {@attach enhance()}>
 				<input type="hidden" name="id" value={server.id} />
 				<label for="name-{server.id}">{t('servers.name')}</label>
 				<input id="name-{server.id}" name="name" value={server.name} required />
@@ -103,7 +103,7 @@
 			{/if}
 
 			<div style="display: flex; gap: var(--space-2);">
-				<form method="POST" action="?/pruneInfo" use:enhance style="flex: 1;">
+				<form method="POST" action="?/pruneInfo" {@attach enhance()} style="flex: 1;">
 					<input type="hidden" name="id" value={server.id} />
 					<button style="background: transparent; color: var(--color-text); border: 1px solid var(--color-control); width: 100%;">
 						{t('servers.pruneCheck')}
@@ -113,10 +113,10 @@
 					<form
 						method="POST"
 						action="?/prune"
-						use:enhance={() => {
-							if (!confirm(t('servers.pruneConfirm', { images: form?.prune?.images ?? 0 }))) return () => {};
+						{@attach enhance(({ cancel }) => {
+							if (!confirm(t('servers.pruneConfirm', { images: form?.prune?.images ?? 0 }))) return cancel();
 							return async ({ update }) => update({ reset: false });
-						}}
+						})}
 						style="flex: 1;"
 					>
 						<input type="hidden" name="id" value={server.id} />
@@ -149,7 +149,7 @@
 
 			<div style="display: flex; gap: var(--space-2); flex-wrap: wrap;">
 				{#each [30, 120, 480] as minutes (minutes)}
-					<form method="POST" action="?/mute" use:enhance style="flex: 1; min-width: 5rem;">
+					<form method="POST" action="?/mute" {@attach enhance()} style="flex: 1; min-width: 5rem;">
 						<input type="hidden" name="id" value={server.id} />
 						<input type="hidden" name="minutes" value={minutes} />
 						<button style="background: transparent; color: var(--color-text); border: 1px solid var(--color-control);">
@@ -158,7 +158,7 @@
 					</form>
 				{/each}
 				{#if server.mutedUntil && new Date(server.mutedUntil) > new Date()}
-					<form method="POST" action="?/mute" use:enhance style="flex: 1; min-width: 5rem;">
+					<form method="POST" action="?/mute" {@attach enhance()} style="flex: 1; min-width: 5rem;">
 						<input type="hidden" name="id" value={server.id} />
 						<input type="hidden" name="minutes" value="0" />
 						<button style="width: 100%;">{t('servers.unmute')}</button>
@@ -169,7 +169,7 @@
 			<form
 				method="POST"
 				action="?/setQuiet"
-				use:enhance
+				{@attach enhance()}
 				style="display: flex; gap: var(--space-2); align-items: flex-end; margin-top: var(--space-3);"
 			>
 				<input type="hidden" name="id" value={server.id} />
@@ -203,10 +203,10 @@
 		<form
 			method="POST"
 			action="?/remove"
-			use:enhance={() => {
-				if (!confirm(t('servers.confirmRemove', { name: server.name }))) return () => {};
+			{@attach enhance(({ cancel }) => {
+				if (!confirm(t('servers.confirmRemove', { name: server.name }))) return cancel();
 				return async ({ update }) => update();
-			}}
+			})}
 			style="margin-top: var(--space-2);"
 		>
 			<input type="hidden" name="id" value={server.id} />
@@ -234,7 +234,7 @@
 		{/if}
 	</div>
 {:else if showAdd}
-	<form method="POST" action="?/add" class="card" use:enhance>
+	<form method="POST" action="?/add" class="card" {@attach enhance()}>
 		<label for="name">{t('servers.name')}</label>
 		<input id="name" name="name" placeholder="hetzner-1" required />
 

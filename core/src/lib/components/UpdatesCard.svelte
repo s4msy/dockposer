@@ -117,7 +117,7 @@
 		<small style="color: var(--color-text-dim); display: block; margin-bottom: var(--space-2);">{healthHint}</small>
 	{/if}
 	<div style="display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2);">
-		<form method="POST" action={`?/checkUpdates${actionQuery}`} use:enhance>
+		<form method="POST" action={`?/checkUpdates${actionQuery}`} {@attach enhance()}>
 			<button style="background: transparent; color: var(--color-primary); border: 1px solid var(--color-primary);" disabled={agentOffline}>{t('stack.checkUpdates')}</button>
 		</form>
 		<button disabled={!!busy || agentOffline} onclick={onRun}>{t('stack.runUpdate')}</button>
@@ -126,7 +126,7 @@
 	{#if automation}
 		{@render automation()}
 	{:else}
-	<form method="POST" action="?/setPolicy" use:enhance style="margin-top: var(--space-3); display: flex; gap: var(--space-2); align-items: center;">
+	<form method="POST" action="?/setPolicy" {@attach enhance()} style="margin-top: var(--space-3); display: flex; gap: var(--space-2); align-items: center;">
 		<label for="policy" style="margin: 0; flex: 1;">{t('stack.updatePolicy')}</label>
 		<select id="policy" name="policy" value={policy} style="font: inherit; padding: var(--space-2); border-radius: var(--radius); border: 1px solid var(--color-control); background: var(--color-bg); color: var(--color-text);">
 			<option value="manual">{t('stack.policyManual')}</option>

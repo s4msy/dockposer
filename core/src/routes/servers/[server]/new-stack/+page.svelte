@@ -14,6 +14,7 @@
     ports:
       - "127.0.0.1:8080:80"
 `;
+	// svelte-ignore state_referenced_locally — nur Startwert, danach Entwurf
 	let content = $state(form?.content ?? template);
 </script>
 
@@ -24,7 +25,7 @@
 	<div class="alert-error" role="alert">{form.error}</div>
 {/if}
 
-<form method="POST" class="card" use:enhance={() => async ({ update }) => update({ reset: false })}>
+<form method="POST" class="card" {@attach enhance(() => async ({ update }) => update({ reset: false }))}>
 	<label for="name">{t('newstack.nameLabel')}</label>
 	<input id="name" name="name" placeholder="mein-stack" required value={form?.name ?? ''} />
 

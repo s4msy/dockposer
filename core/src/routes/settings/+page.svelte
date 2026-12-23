@@ -158,7 +158,7 @@
 	<details style="margin-top: var(--space-3);" open={!!form?.passwordError}>
 		<summary>{tr('settings.changePassword')}</summary>
 		{#if form?.passwordError}<div class="alert-error" role="alert">{form.passwordError}</div>{/if}
-		<form method="POST" action="?/changePassword" use:enhance style="margin-top: var(--space-2);">
+		<form method="POST" action="?/changePassword" {@attach enhance()} style="margin-top: var(--space-2);">
 			<input type="text" name="username" value={data.username} autocomplete="username" hidden />
 			<label for="pw-current">{tr('settings.currentPassword')}</label>
 			<input id="pw-current" name="password" type="password" autocomplete="current-password" required />
@@ -184,7 +184,7 @@
 				{#if s.current}
 					<small style="color: var(--color-ok);">{tr('settings.sessionCurrent')}</small>
 				{:else}
-					<form method="POST" action="?/revokeSession" use:enhance>
+					<form method="POST" action="?/revokeSession" {@attach enhance()}>
 						<input type="hidden" name="id" value={s.id} />
 						<button style="width: auto; background: transparent; color: var(--color-crit); border: 1px solid var(--color-crit);">{tr('settings.logout')}</button>
 					</form>
@@ -193,7 +193,7 @@
 		{/each}
 	</ul>
 	{#if data.sessions.length > 1}
-		<form method="POST" action="?/revokeOthers" use:enhance style="margin-top: var(--space-2);">
+		<form method="POST" action="?/revokeOthers" {@attach enhance()} style="margin-top: var(--space-2);">
 			<button style="background: transparent; color: var(--color-crit); border: 1px solid var(--color-crit);">{tr('settings.revokeOthers')}</button>
 		</form>
 	{/if}
@@ -243,10 +243,10 @@
 	<strong>{tr('settings.language')}</strong>
 	<div style="display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-2);">
 		{#each [{ id: 'auto', label: tr('settings.languageAuto') }, ...LOCALES.map((l) => ({ id: l, label: LOCALE_LABELS[l] }))] as opt (opt.id)}
-			<form method="POST" action="?/setLocale" use:enhance={() => async ({ update }) => {
+			<form method="POST" action="?/setLocale" {@attach enhance(() => async ({ update }) => {
 				await update({ reset: false });
 				await reload();
-			}} style="width: auto;">
+			})} style="width: auto;">
 				<input type="hidden" name="locale" value={opt.id} />
 				<button
 					style="width: auto; background: transparent; color: var(--color-text);
@@ -262,10 +262,10 @@
 	<strong>{tr('settings.appearance')}</strong>
 	<div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--space-2); margin-top: var(--space-2);">
 		{#each THEMES as t (t.id)}
-			<form method="POST" action="?/setTheme" use:enhance={() => {
+			<form method="POST" action="?/setTheme" {@attach enhance(() => {
 				applyTheme(t.id);
 				return async ({ update }) => update({ reset: false });
-			}}>
+			})}>
 				<input type="hidden" name="theme" value={t.id} />
 				<button
 					style="width: 100%; max-width: none; display: flex; align-items: center; gap: var(--space-2);
@@ -289,7 +289,7 @@
 	<strong>{tr('settings.alertRules')}</strong>
 	<p style="color: var(--color-text-dim); margin: var(--space-1) 0 var(--space-2);">{tr('settings.alertRulesHint')}</p>
 	{#each data.rules as rule (rule.id)}
-		<form method="POST" action="?/toggleRule" use:enhance style="display: flex; align-items: center; gap: var(--space-2); border-top: 1px solid var(--color-border); padding: var(--space-2) 0;">
+		<form method="POST" action="?/toggleRule" {@attach enhance()} style="display: flex; align-items: center; gap: var(--space-2); border-top: 1px solid var(--color-border); padding: var(--space-2) 0;">
 			<input type="hidden" name="id" value={rule.id} />
 			<span style="flex: 1;">{tr(`alertType.${rule.type}` as never)}</span>
 			<button
@@ -303,7 +303,7 @@
 
 <div class="card">
 	<strong>{tr('settings.display')}</strong>
-	<form method="POST" action="?/toggleHideStopped" use:enhance style="margin-top: var(--space-2);">
+	<form method="POST" action="?/toggleHideStopped" {@attach enhance()} style="margin-top: var(--space-2);">
 		<button
 			style="background: transparent; border: 1px solid currentColor; color: {data.hideStoppedStacks
 				? 'var(--color-ok)'
@@ -334,13 +334,13 @@
 								: ''}
 						</small>
 					</span>
-					<form method="POST" action="?/removePasskey" use:enhance={() => {
+					<form method="POST" action="?/removePasskey" {@attach enhance(() => {
 						passkeyError = '';
 						return async ({ result, update }) => {
 							if (result.type === 'success') passkeyPassword = '';
 							await update({ reset: false });
 						};
-					}}>
+					})}>
 						<input type="hidden" name="id" value={pk.id} />
 						<input type="hidden" name="password" value={passkeyPassword} />
 						<button disabled={!passkeyPassword} style="width: auto; min-height: 36px; padding: var(--space-1) var(--space-3); background: transparent; color: var(--color-crit); border: 1px solid var(--color-crit);">{tr('common.remove')}</button>
@@ -380,7 +380,7 @@
 						</small>
 						{#if r.lastError}<small style="display: block; color: var(--color-crit);">{r.lastError}</small>{/if}
 					</span>
-					<form method="POST" action="?/removeReceiver" use:enhance>
+					<form method="POST" action="?/removeReceiver" {@attach enhance()}>
 						<input type="hidden" name="id" value={r.id} />
 						<button style="width: auto; min-height: 36px; padding: var(--space-1) var(--space-3); background: transparent; color: var(--color-crit); border: 1px solid var(--color-crit);">{tr('common.remove')}</button>
 					</form>
@@ -412,7 +412,7 @@
 			{#if form?.testSent}
 				<p role="status" style="color: var(--color-ok);">{tr('settings.pushTestSent', { count: form.testSent })}</p>
 			{/if}
-			<form method="POST" action="?/testPush" use:enhance style="margin-top: var(--space-2);">
+			<form method="POST" action="?/testPush" {@attach enhance()} style="margin-top: var(--space-2);">
 				<button style="background: transparent; color: var(--color-text); border: 1px solid var(--color-control);">
 					{tr('settings.pushTest')}
 				</button>
@@ -429,7 +429,7 @@
 		<summary>{tr('settings.ntfyFallback')}</summary>
 		{#if form?.ntfyError}<div class="alert-error" role="alert">{form.ntfyError}</div>{/if}
 		{#if form?.ntfySaved}<p role="status" style="color: var(--color-ok);">{tr('settings.saved')}</p>{/if}
-		<form method="POST" action="?/saveNtfy" use:enhance={() => async ({ update }) => update({ reset: false })}>
+		<form method="POST" action="?/saveNtfy" {@attach enhance(() => async ({ update }) => update({ reset: false }))}>
 			<label for="ntfyTopic">{tr('settings.ntfyTopic')}</label>
 			<input id="ntfyTopic" name="ntfyTopic" type="url" placeholder="https://ntfy.sh/mein-geheimes-topic" value={data.ntfyTopic} />
 			<button>{tr('settings.ntfySave')}</button>

@@ -114,7 +114,7 @@
 		{/if}
 		<ul style="list-style:none; padding:0; margin:var(--space-2) 0 0;">
 			{#each stacksFor(server.id) as stack (stack.id)}
-				{@const use = usage[server.id]?.items[`${stack.kind}:${stack.name}`]}
+				{const use = $derived(usage[server.id]?.items[`${stack.kind}:${stack.name}`])}
 				<li style="padding:0; border-top:1px solid var(--color-border);">
 					<a class="row" href="/{stack.kind === 'stack' ? 'stacks' : 'pods'}/{server.id}/{encodeURIComponent(stack.name)}{stack.kind === 'podroot' ? '?scope=root' : ''}">
 						<span class="name">
@@ -145,7 +145,7 @@
 						<span class="wide num">{use ? size(use.mem) : loading ? '…' : '–'}</span>
 						<span class="wide clip">
 							{#if stack.updates.length > 0}
-								{@const u = stack.updates[0]}
+								{const u = $derived(stack.updates[0])}
 								<span class="warn" title={stack.updates.map(describe).join('\n')}>{describe(u)}{stack.updates.length > 1 ? ` ${t('overview.moreUpdates', { count: stack.updates.length - 1 })}` : ''}</span>
 							{:else}
 								<span class="dim">{t(stack.checked ? 'overview.upToDate' : 'overview.notChecked')}</span>
@@ -178,7 +178,7 @@
 		{/if}
 
 		{#if (data.unmanaged[server.id] ?? []).length > 0}
-			{@const list = data.unmanaged[server.id]}
+			{const list = $derived(data.unmanaged[server.id])}
 			<details style="margin-top: var(--space-2); border-top: 1px solid var(--color-border); padding-top: var(--space-2);">
 				<summary style="color: var(--color-text-dim); cursor: pointer; min-height: 44px; display: flex; align-items: center;">
 					<span style="color: var(--color-warn);">⚠</span>&nbsp;{t('overview.unmanaged', { count: list.length, path: server.stacksPath })}

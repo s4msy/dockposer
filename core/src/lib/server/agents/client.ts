@@ -251,6 +251,16 @@ export function foreignDirsOf(stackName: string, unmanaged: AgentUnmanaged[]): s
 	return [...new Set(unmanaged.flatMap((c) => (c.project === project && c.working_dir ? [c.working_dir] : [])))];
 }
 
+/** Lassen sich Container aus einem anderen Ordner ohne jede Änderung übernehmen? (ab Agent 0.9.6) */
+export interface AdoptPlan {
+	dirs: string[];
+	ok: boolean;
+	reasons: string[];
+}
+
+export const fetchAdoptPlan = (baseUrl: string, token: string, name: string) =>
+	agentFetch<AdoptPlan>(baseUrl, token, `/v1/stacks/${encodeURIComponent(name)}/adopt`, {}, 60_000);
+
 export interface EditableFile {
 	name: string;
 	size: number;

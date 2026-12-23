@@ -150,6 +150,6 @@ export const load: PageServerLoad = async ({ locals }) => {
 		unmanaged,
 		hiddenPerServer,
 		hideStopped,
-		push: { total: push.total, failing: push.failing }
+		push: { total: push.total, failing: push.failing, lastError: push.lastError, lastErrorAt: push.lastErrorAt }
 	};
 };

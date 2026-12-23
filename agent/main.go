@@ -31,7 +31,7 @@ import (
 	"time"
 )
 
-const version = "0.9.5"
+const version = "0.9.6"
 
 var (
 	token      string
@@ -80,6 +80,8 @@ func main() {
 	mux.HandleFunc("GET /v1/stacks/{name}/drift", dockerOnly(handleDriftDebug))
 	mux.HandleFunc("GET /v1/stacks/{name}/images", dockerOnly(handleStackImages))
 	mux.HandleFunc("POST /v1/stacks/{name}/update", dockerOnly(handleUpdate))
+	mux.HandleFunc("GET /v1/stacks/{name}/adopt", dockerOnly(handleAdoptCheck))
+	mux.HandleFunc("POST /v1/stacks/{name}/adopt", dockerOnly(handleAdopt))
 	mux.HandleFunc("DELETE /v1/stacks/{name}/pin", dockerOnly(handlePinDelete))
 	mux.HandleFunc("PUT /v1/stacks/{name}/compose", dockerOnly(handleComposePut))
 	mux.HandleFunc("GET /v1/stacks/{name}/files", dockerOnly(handleFilesList))

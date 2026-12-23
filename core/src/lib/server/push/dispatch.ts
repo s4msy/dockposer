@@ -56,8 +56,12 @@ function publishNtfy(topicUrl: string, payload: Payload) {
  * Zustellung an einen Empfänger. Erfolg und Fehler werden festgehalten — das
  * ist die einzige Spur, aus der sich ablesen lässt, ob Alarme überhaupt noch
  * ankommen. Rückgabe: Fehlertext, oder null bei Erfolg.
+ *
+ * `retries` sind Wartezeiten für weitere Versuche. Ein Alarm fällt gern genau in
+ * den Moment, in dem auch der Weg zum Push-Dienst kurz weg ist (Proxy oder ntfy
+ * starten gerade neu) — ein einzelner Fehlversuch heißt noch nichts.
  */
-async function sendOne(sub: Sub, payload: Payload): Promise<string | null> {
+async function sendOne(sub: Sub, payload: Payload, retries: readonly number[] = []): Promise<string | null> {
 	try {
 		if (sub.transport === 'webpush' && sub.endpoint && sub.keysP256dh && sub.keysAuth) {
 			await webpush.sendNotification(
@@ -70,7 +74,17 @@ async function sendOne(sub: Sub, payload: Payload): Promise<string | null> {
 			// fetch wirft nur bei Netzwerkfehlern. Ein 403 vom ntfy-Server (falsches
 			// Topic, Auth nötig) galt bisher als Erfolg — genau der stille Ausfall,
 			// um den es hier geht.
-			if (!res.ok) throw new Error(`ntfy antwortete ${res.status}`);
+			const body = await res.text(); // auch lesen, damit die Verbindung frei wird
+			if (!res.ok) throw Object.assign(new Error(`ntfy antwortete ${res.status}`), { ntfyStatus: res.status });
+			// Eine Login-Seite (SSO vor dem ntfy-Server) kommt mit Status 200. Nur
+			// ntfy selbst antwortet mit JSON und einer Nachrichten-ID.
+			let id: unknown;
+			try {
+				id = JSON.parse(body).id;
+			} catch {
+				/* kein JSON */
+			}
+			if (!id) throw Object.assign(new Error('Unter der Topic-URL antwortet kein ntfy (Login-Seite?)'), { ntfyStatus: 401 });
 		} else {
 			throw new Error('Empfänger unvollständig konfiguriert');
 		}
@@ -87,7 +101,16 @@ async function sendOne(sub: Sub, payload: Payload): Promise<string | null> {
 			console.log('[push] Tote Subscription entfernt:', sub.id);
 			return 'Empfänger abgemeldet';
 		}
-		const msg = e instanceof Error ? e.message : String(e);
+		const cause = (e as { cause?: { code?: string } })?.cause?.code;
+		const msg = (e instanceof Error ? e.message : String(e)) + (cause ? ` (${cause})` : '');
+		const code = status ?? (e as { ntfyStatus?: number })?.ntfyStatus;
+		// 4xx heißt: falsch eingerichtet, Wiederholen hilft nicht (außer 408/429)
+		const temporary = !code || code >= 500 || code === 408 || code === 429;
+		if (temporary && retries.length > 0) {
+			console.warn(`[push] Versand fehlgeschlagen, neuer Versuch in ${retries[0] / 1000}s:`, msg);
+			await new Promise((r) => setTimeout(r, retries[0]).unref?.());
+			return sendOne(sub, payload, retries.slice(1));
+		}
 		await db
 			.update(pushSubscriptions)
 			.set({ lastErrorAt: new Date(), lastError: msg.slice(0, 300) })
@@ -96,6 +119,8 @@ async function sendOne(sub: Sub, payload: Payload): Promise<string | null> {
 		return msg;
 	}
 }
+
+const RETRY_MS = [5_000, 30_000, 120_000] as const;
 
 async function recipients(userId?: number) {
 	const rows = await db
@@ -112,16 +137,22 @@ const localized = (locale: string | null) => {
 
 async function dispatch(alert: FiredAlert) {
 	// Jede Subscription gehört einem Benutzer — in dessen Sprache zustellen
-	for (const { sub, locale } of await recipients()) {
+	// Nebeneinander, damit ein hängender Empfänger die anderen nicht aufhält.
+	const send = async ({ sub, locale }: Awaited<ReturnType<typeof recipients>>[number]) => {
 		const t = localized(locale);
 		const severityLabel = `${SEV_ICON[alert.severity] ?? ''} ${t(SEV_KEY[alert.severity])}`.trim();
-		await sendOne(sub, {
-			title: `Dockposer · ${severityLabel}`,
-			body: t(alert.messageKey, alert.params),
-			severity: alert.severity,
-			tag: `${alert.type}:${alert.serverId}:${alert.container ?? ''}`
-		});
-	}
+		await sendOne(
+			sub,
+			{
+				title: `Dockposer · ${severityLabel}`,
+				body: t(alert.messageKey, alert.params),
+				severity: alert.severity,
+				tag: `${alert.type}:${alert.serverId}:${alert.container ?? ''}`
+			},
+			RETRY_MS
+		);
+	};
+	await Promise.all((await recipients()).map(send));
 }
 
 /**
@@ -181,6 +212,7 @@ export async function pushHealth(userId?: number) {
 		total: rows.length,
 		failing: failing.length,
 		lastError: failing[0]?.lastError ?? null,
+		lastErrorAt: failing[0]?.lastErrorAt ?? null,
 		lastSuccessAt: lastSuccessAt ?? null,
 		heartbeatDays: HEARTBEAT_DAYS
 	};
@@ -190,7 +222,7 @@ let registered = false;
 export function initPushDispatcher() {
 	if (registered) return;
 	registered = true;
-	onAlert((alert) => void dispatch(alert));
+	onAlert((alert) => void dispatch(alert).catch((e) => console.error('[push] Zustellung abgebrochen:', e)));
 	if (HEARTBEAT_DAYS > 0) {
 		// Stündlich nachsehen, ob ein Lebenszeichen fällig ist; gesendet wird je
 		// Empfänger höchstens alle HEARTBEAT_DAYS Tage.

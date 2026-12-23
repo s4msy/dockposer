@@ -171,7 +171,7 @@
 		if (busy) return;
 		busy = action;
 		output = [];
-		pushLine(`$ docker compose ${action}`, 'cmd');
+		pushLine(action === 'adopt' ? '$ docker compose up -d --force-recreate' : `$ docker compose ${action}`, 'cmd');
 		try {
 			const res = await fetch(`/api/agent/${data.server.id}/${encodeURIComponent(data.name)}/action/${action}`, {
 				method: 'POST'
@@ -295,7 +295,17 @@
 {#if data.foreignDirs.length > 0}
 	<div class="card" style="border-left: 4px solid var(--color-warn);" role="status">
 		<strong>{t('stack.foreignTitle', { dir: data.foreignDirs.join(', ') })}</strong>
-		<p style="margin: var(--space-1) 0 0;">{t('stack.foreignHint')}</p>
+		{#if data.adopt?.ok}
+			<p style="margin: var(--space-1) 0 var(--space-2);">{t('stack.adoptSame')}</p>
+			<button disabled={!!busy} onclick={() => confirm(t('stack.adoptConfirm', { name: data.name })) && runAction('adopt')}>{t('stack.adopt')}</button>
+		{:else}
+			<p style="margin: var(--space-1) 0 0;">{t('stack.foreignHint')}</p>
+			{#if data.adopt?.reasons.length}
+				<ul style="margin: var(--space-2) 0 0; padding-left: var(--space-4);">
+					{#each data.adopt.reasons as reason (reason)}<li>{reason}</li>{/each}
+				</ul>
+			{/if}
+		{/if}
 	</div>
 {/if}
 

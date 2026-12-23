@@ -227,14 +227,15 @@ export const actions: Actions = {
 	saveNtfy: async ({ locals, request }) => {
 		const user = requireUser(locals);
 		const topic = String((await request.formData()).get('ntfyTopic') ?? '').trim();
+		// Erst prüfen, dann ersetzen — ein Tippfehler darf den alten Empfänger nicht löschen
+		if (topic && !/^https:\/\/.+\/.+/.test(topic)) {
+			return fail(400, { ntfyError: translator(locals.locale)('settings.ntfyInvalid') });
+		}
 		await db.delete(pushSubscriptions).where(and(
 			eq(pushSubscriptions.userId, user.id),
 			eq(pushSubscriptions.transport, 'ntfy')
 		));
 		if (topic) {
-			if (!/^https:\/\/.+\/.+/.test(topic)) {
-				return fail(400, { ntfyError: translator(locals.locale)('settings.ntfyInvalid') });
-			}
 			await db.insert(pushSubscriptions).values({ userId: user.id, transport: 'ntfy', ntfyTopic: topic });
 		}
 		return { ntfySaved: true };

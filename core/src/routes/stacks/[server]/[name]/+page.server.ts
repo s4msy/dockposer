@@ -6,7 +6,7 @@ import { and, eq } from 'drizzle-orm';
 import { requireUser } from '#lib/server/guards.ts';
 import { translator } from '#lib/i18n/index.ts';
 import { decrypt } from '#lib/server/crypto.ts';
-import { fetchCompose, fetchStackPs, putCompose, deleteStack, fetchEditableFiles, fetchFile, putFile, fetchDriftDebug, deletePin, fetchUnmanaged, foreignDirsOf, AgentError } from '#lib/server/agents/client.ts';
+import { fetchCompose, fetchStackPs, putCompose, deleteStack, fetchEditableFiles, fetchFile, putFile, fetchDriftDebug, deletePin, fetchAdoptPlan, fetchUnmanaged, foreignDirsOf, AgentError } from '#lib/server/agents/client.ts';
 import { checkStackUpdates } from '#lib/server/updates/checker.ts';
 import { syncUpdateAlert } from '#lib/server/updates/notify.ts';
 import { loadHistory } from '#lib/server/updates/history.ts';
@@ -38,6 +38,8 @@ export const load: PageServerLoad = async ({ locals, params }) => {
 			fetchEditableFiles(server.baseUrl, token, params.name).catch(() => ({ files: [], allowed: [] })),
 			fetchUnmanaged(server.baseUrl, token).catch(() => [])
 		]);
+		const foreignDirs = foreignDirsOf(params.name, unmanaged);
+		const adopt = foreignDirs.length ? await fetchAdoptPlan(server.baseUrl, token, params.name).catch(() => null) : null;
 		return {
 			server: { id: server.id, name: server.name, sshUrl: server.sshUrl },
 			stack: stack ?? null,
@@ -51,7 +53,8 @@ export const load: PageServerLoad = async ({ locals, params }) => {
 			updatePolicy: stack?.updatePolicy ?? 'manual',
 			gitTracking: stack?.gitTracking ?? false,
 			history,
-			foreignDirs: foreignDirsOf(params.name, unmanaged),
+			foreignDirs,
+			adopt,
 			agentOffline: false
 		};
 	} catch (e) {
@@ -71,6 +74,7 @@ export const load: PageServerLoad = async ({ locals, params }) => {
 			gitTracking: stack?.gitTracking ?? false,
 			history,
 			foreignDirs: [],
+			adopt: null,
 			agentOffline: true
 		};
 	}

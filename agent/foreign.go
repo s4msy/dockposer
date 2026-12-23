@@ -66,6 +66,6 @@ func refuseForeign(w http.ResponseWriter, r *http.Request, dir string) bool {
 		return false
 	}
 	httpErr(w, 409, "Container dieses Stacks laufen aus "+strings.Join(others, ", ")+
-		". Von hier aus würden sie mit den Daten aus "+dir+" neu gestartet. Erst zusammenführen, dann hier starten.")
+		". Erst hierher übernehmen — Dockposer prüft dabei, ob Daten und Images übereinstimmen.")
 	return true
 }

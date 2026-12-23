@@ -11,7 +11,7 @@ import { recordUpdateRun } from '#lib/server/updates/run.ts';
 import { checkStackUpdates } from '#lib/server/updates/checker.ts';
 import { syncUpdateAlert } from '#lib/server/updates/notify.ts';
 
-const ALLOWED = new Set(['up', 'down', 'pull', 'restart', 'update']);
+const ALLOWED = new Set(['up', 'down', 'pull', 'restart', 'update', 'adopt']);
 // Pods laufen über systemd — andere Verben; Update über `podman auto-update`
 const ALLOWED_POD = new Set(['start', 'stop', 'restart', 'update']);
 

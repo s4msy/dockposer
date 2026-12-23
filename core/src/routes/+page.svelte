@@ -67,9 +67,14 @@
 		class="card"
 		style="display: block; border-color: var(--color-crit); color: inherit; text-decoration: none;"
 	>
-		<strong style="color: var(--color-crit);" role="alert">{t('overview.pushBrokenTitle')}</strong>
+		<strong style="color: var(--color-crit);" role="alert">{t(data.push.total === 0 ? 'overview.pushBrokenTitle' : 'overview.pushFailedTitle')}</strong>
 		<p style="color: var(--color-text-dim); margin: 0;">
-			{data.push.total === 0 ? t('overview.pushNone') : t('overview.pushFailing')}
+			{data.push.total === 0
+				? t('overview.pushNone')
+				: t('overview.pushFailing', {
+						date: data.push.lastErrorAt ? new Date(data.push.lastErrorAt).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' }) : '',
+						error: data.push.lastError ?? ''
+					})}
 		</p>
 	</a>
 {/if}

@@ -5,6 +5,8 @@
 set -e
 cd "$(dirname "$0")"
 
+sh -n install.sh && sh -n agent/install.sh
+
 echo "── Agent ──"
 (cd agent && test -z "$(gofmt -l .)" && go vet ./... && go test -count=1 ./...)
 

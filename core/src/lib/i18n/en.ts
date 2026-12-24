@@ -285,7 +285,7 @@ export const en: Record<MessageKey, string> = {
 	'servers.tokenOnce': 'Agent token — shown only once:',
 	'servers.copy': 'Copy',
 	'servers.installOneliner': 'Agent installation on the server (one-liner)',
-	'servers.rawBaseHint': 'Replace RAW-BASE with your repository raw URL (…/raw/branch/main):',
+	'servers.installHint': 'Run this on the new server, it asks for the rest:',
 	'servers.registeredOwnToken': 'Registered with the token you supplied. Now run “Test connection”.',
 	'servers.name': 'Name',
 	'servers.agentUrl': 'Agent URL (behind your proxy)',

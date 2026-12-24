@@ -2,19 +2,25 @@
 
 Der Agent ist eine passive Durchreiche zu Docker-Socket und Stacks-Ordner. **Alle Verbindungen gehen vom Core zum Agent** — der Agent ruft nie irgendwo an, er lauscht nur. Das bestimmt das gesamte Netzwerk-Setup: Der Core muss den Agent erreichen, nicht umgekehrt.
 
-## Installation (empfohlen: Installer)
+## Installation
 
-Zuerst in der Dockposer-UI unter *Einstellungen → Server* den Server registrieren (Token-Feld leer lassen → Token wird generiert und **einmalig** angezeigt). Dann auf dem Zielserver:
+Am einfachsten mit Rückfragen (installiert auf Wunsch auch den Core):
 
 ```sh
-curl -fsSL <RAW-BASE>/agent/install.sh | sudo sh -s -- \
-  --base <RAW-BASE> \
+curl -fsSL https://raw.githubusercontent.com/s4msy/dockposer/main/install.sh | sudo sh -s -- agent
+```
+
+Ohne Rückfragen, etwa für Automatisierung: Zuerst in der Dockposer-UI unter *Einstellungen → Server* den Server registrieren (Token-Feld leer lassen → Token wird generiert und **einmalig** angezeigt). Dann auf dem Zielserver:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/s4msy/dockposer/main/agent/install.sh | sudo sh -s -- \
   --token <TOKEN-aus-der-UI> \
   --user <docker-user> \
+  --stacks /home/user/stacks \
   --listen <interface-ip>:8720
 ```
 
-`<RAW-BASE>` ist die Raw-URL des Repos bis `…/raw/branch/main`. Der Installer ist idempotent — erneutes Ausführen aktualisiert das Binary und behält die Config (inkl. Token).
+Für einen Fork zusätzlich `--base <Raw-URL bis …/raw/branch/main>`, aus einem lokalen Checkout `--src <Ordner>/agent`. Der Installer ist idempotent — erneutes Ausführen aktualisiert den Agent und behält die Config (inkl. Token).
 
 ## Version prüfen — und aktuell halten
 
@@ -32,15 +38,7 @@ sudo systemctl restart dockposer-agent
 
 Der Installer macht das seit Version 0.3.0 selbst.
 
-**Zuverlässiger als das Binary aus dem Repo: direkt auf dem Server bauen.** Dann kann es nicht veralten, weil es aus dem aktuellen Quellcode entsteht:
-
-```sh
-curl -fsSL <RAW-BASE>/agent/install.sh | sudo sh -s -- \
-  --base <RAW-BASE> --from-source \
-  --token <TOKEN> --user <docker-user> --listen <ip>:8720
-```
-
-Voraussetzung ist Go auf dem Zielserver (`dnf install golang` bzw. `apt install golang-go`). Ohne `--from-source` lädt der Installer das vorkompilierte Binary aus dem Repo — das ist nur so aktuell wie der letzte Commit dieser Datei.
+Der Installer baut den Agent immer aus dem Quellcode: mit Go, falls es installiert ist, sonst in einem Container, dessen Image er danach wieder entfernt. `--from-source` ist nicht mehr nötig und wird ignoriert.
 
 ## Wichtig: `--listen` richtig setzen
 
@@ -115,7 +113,7 @@ Kommt das JSON mit `version`, `docker_version`, `disk` zurück, wird auch der �
 
 ## Manuelle Installation (ohne Installer)
 
-Binary nach `/usr/local/bin/dockposer-agent`, `/etc/dockposer-agent.env` anlegen (Vorlage: `agent.env.example`), systemd-Unit aus `dockposer-agent.service` nach `/etc/systemd/system/` (User + `ReadWritePaths` anpassen), dann `systemctl enable --now dockposer-agent`.
+Mit `CGO_ENABLED=0 go build -o dockposer-agent .` bauen, das Binary nach `/usr/local/bin/dockposer-agent`, `/etc/dockposer-agent.env` anlegen (Vorlage: `agent.env.example`), systemd-Unit aus `dockposer-agent.service` nach `/etc/systemd/system/` (User + `ReadWritePaths` anpassen), dann `systemctl enable --now dockposer-agent`.
 
 ## Git-Backend (optional)
 

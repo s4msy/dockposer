@@ -39,15 +39,18 @@ let client = 0;
 export const nextIp = () => `10.0.${Math.floor(++client / 250)}.${(client % 250) + 1}`;
 
 export const test = base.extend({
+	/** Zusätzliche Umgebungsvariablen für den Core */
+	coreEnv: [{}, { scope: 'worker', option: true }],
+
 	core: [
-		async ({}, use) => {
+		async ({ coreEnv }, use) => {
 			const dir = mkdtempSync(join(tmpdir(), 'dockposer-test-'));
 			const port = await freePort();
 			const url = `http://localhost:${port}`;
 			const env = {
 				...process.env, NODE_ENV: 'production', PORT: String(port), ORIGIN: url,
 				DATABASE_PATH: join(dir, 'test.db'), SESSION_SECRET: 'c'.repeat(64), ENCRYPTION_KEY: 'b'.repeat(64),
-				ADDRESS_HEADER: 'X-Forwarded-For', TZ: 'Europe/Berlin'
+				ADDRESS_HEADER: 'X-Forwarded-For', TZ: 'Europe/Berlin', ...coreEnv
 			};
 			execFileSync(process.execPath, ['migrate.js'], { cwd: root, env });
 			const proc = spawn(process.execPath, ['--import', './tests/helpers/registry.js', 'build'], { cwd: root, env });

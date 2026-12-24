@@ -4,9 +4,10 @@ services:
     container_name: dockposer
     restart: unless-stopped
     ports:
-      - "127.0.0.1:3000:3000"   # Caddy davor macht TLS
+      # Nur lokal erreichbar, der Reverse-Proxy davor macht TLS
+      - "${CORE_LISTEN:-127.0.0.1:3000}:3000"
     volumes:
-      - ./data:/app/data
+      - ./data:/app/data:z   # :z nur für SELinux nötig, sonst wirkungslos
     environment:
       - ORIGIN=${ORIGIN}
       - SESSION_SECRET=${SESSION_SECRET}
@@ -18,15 +19,23 @@ services:
       # Echte Client-IP hinter dem Reverse-Proxy (siehe .env.example)
       - ADDRESS_HEADER=${ADDRESS_HEADER:-}
       - XFF_DEPTH=${XFF_DEPTH:-1}
+      # Beim Anlegen des ersten Kontos trägt der Core den Agent unten selbst ein
+      - LOCAL_AGENT_TOKEN=${LOCAL_AGENT_TOKEN:-}
+      - LOCAL_SERVER_NAME=${LOCAL_SERVER_NAME:-}
+      - STACKS_PATH=${STACKS_PATH:-}
     depends_on:
       - agent
 
-  # Agent für das lokale System: in der UI als Server mit URL http://agent:8720
-  # registrieren, Token = LOCAL_AGENT_TOKEN aus der .env.
+  # Agent für das lokale System. Von Hand registrieren: URL http://agent:8720,
+  # Token = LOCAL_AGENT_TOKEN aus der .env.
   agent:
     build: ../agent
     container_name: dockposer-agent
     restart: unless-stopped
+    # SELinux (Fedora mit moby-engine) sperrt sonst Socket und Stacks. Ein :z am
+    # Stacks-Ordner würde alle deine Daten umetikettieren.
+    security_opt:
+      - label=disable
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       # WICHTIG: identischer Pfad innen wie außen! Der Agent führt `docker compose`

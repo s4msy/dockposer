@@ -292,7 +292,7 @@ export const de = {
 	'servers.tokenOnce': 'Agent-Token — wird nur einmal angezeigt:',
 	'servers.copy': 'Kopieren',
 	'servers.installOneliner': 'Agent-Installation auf dem Server (Einzeiler)',
-	'servers.rawBaseHint': 'RAW-BASE durch die Raw-URL deines Repos ersetzen (…/raw/branch/main):',
+	'servers.installHint': 'Auf dem neuen Server ausführen, der Rest wird abgefragt:',
 	'servers.registeredOwnToken': 'Mit deinem vorgegebenen Token registriert. Jetzt „Verbindung testen".',
 	'servers.name': 'Name',
 	'servers.agentUrl': 'Agent-URL (hinter deinem Proxy)',

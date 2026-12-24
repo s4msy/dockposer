@@ -74,7 +74,7 @@ All screenshots are from a phone — that is the primary target. On a wide scree
 
 **Core** (one machine, must be always on): Docker with the Compose plugin, a reverse proxy terminating TLS. HTTPS is mandatory — service workers and Web Push do not work without it.
 
-**Agent** (each managed server): Linux x86-64, Docker with the Compose plugin, a user in the `docker` group. `git` only if you want the Git backend.
+**Agent** (each managed server): Linux (x86-64 or ARM64), Docker with the Compose plugin, a user in the `docker` group. `git` only if you want the Git backend.
 
 **Pods** (optional, per server): Podman 6.0 or newer, rootless, systemd with lingering enabled for the agent user (the installer does this). Pods live where Podman expects them — one folder per pod under `~/.config/containers/systemd/` — so `podman quadlet list`, `systemctl --user` and editing over SSH see exactly what Dockposer sees. Debian 13 and Ubuntu 24.04/26.04 ship older Podman versions; Fedora ships 6.0.
 
@@ -84,57 +84,65 @@ Docker's `live-restore` is not required. Without it, a daemon restart (e.g. a pa
 
 ## Quick start
 
-### 1. Core
+Run this on the server that should host Dockposer:
 
 ```sh
-git clone <your-fork> dockposer && cd dockposer/core
-cp .env.example .env
+curl -fsSL https://raw.githubusercontent.com/s4msy/dockposer/main/install.sh | sudo sh
 ```
 
-Fill in `.env`:
+The script asks what to set up:
 
-```env
-ORIGIN=https://dockposer.example.com
-SESSION_SECRET=        # openssl rand -hex 32
-ENCRYPTION_KEY=        # openssl rand -hex 32
-STACKS_PATH=/home/user/stacks
-LOCAL_AGENT_TOKEN=     # openssl rand -hex 32
-EDITABLE_FILES=.env    # e.g. ".env,Caddyfile"
-```
+- **Dockposer itself** (once): where your compose files live and the address you will open it at. It generates all secrets, builds the containers and starts them.
+- **Agent** (every additional server): Docker stacks, Podman pods or both, the user, IP address, port, editable files and token. If a firewall is active, it offers to open the port for the core only.
+
+Prefer to read it first? `curl -fsSLO https://raw.githubusercontent.com/s4msy/dockposer/main/install.sh`, then `sudo sh install.sh`.
+
+After setting up Dockposer itself:
+
+1. Point your reverse proxy at `127.0.0.1:3000`, for example with Caddy:
+
+   ```
+   dockposer.example.com {
+       reverse_proxy 127.0.0.1:3000
+   }
+   ```
+
+   If the proxy runs in a container or on another machine, change `CORE_LISTEN` in `/opt/dockposer/core/.env`.
+2. Open the address and create the admin account right away. The server Dockposer runs on is registered automatically.
+3. Set up TOTP or a passkey before adding more servers.
+
+**Update:** run the same command again. Settings and data stay as they are.
+
+**Uninstall:** `cd /opt/dockposer/core && docker compose down`, then delete `/opt/dockposer`. For an agent: `systemctl disable --now dockposer-agent`, then delete `/usr/local/bin/dockposer-agent`, `/etc/dockposer-agent.env` and `/etc/systemd/system/dockposer-agent.service`. Your stacks are not touched.
+
+<details>
+<summary>Manual setup and automation</summary>
+
+**Core**
 
 ```sh
+git clone https://github.com/s4msy/dockposer && cd dockposer/core
+cp .env.example .env   # fill in the values, every setting is explained there
 docker compose up -d --build
 ```
 
-The core listens on `127.0.0.1:3000`. Point your reverse proxy at it, for example with Caddy:
-
-```
-dockposer.example.com {
-    reverse_proxy 127.0.0.1:3000
-}
-```
-
-Open the URL and create the admin account. Set up TOTP or a passkey before doing anything else.
-
-### 2. Agents
-
-The compose file already starts an agent for the machine the core runs on. Register it in the UI under **Settings → Servers** with the URL `http://agent:8720` and the `LOCAL_AGENT_TOKEN` you generated.
-
-For every other server: register it in the UI first (leave the token field empty to have one generated and shown once), then run on that server:
+**Agent** — register the server in the UI first (**Settings → Servers**, leave the token empty to have one generated), then:
 
 ```sh
-curl -fsSL <RAW-BASE>/agent/install.sh | sudo sh -s -- \
-  --base <RAW-BASE> --from-source \
-  --token <TOKEN-FROM-THE-UI> \
+curl -fsSL https://raw.githubusercontent.com/s4msy/dockposer/main/agent/install.sh | sudo sh -s -- \
+  --token <TOKEN> \
   --user <docker-user> \
+  --stacks /home/user/stacks \
   --listen <interface-ip>:8720
 ```
 
-`<RAW-BASE>` is your repository's raw URL up to `…/raw/branch/main`. `--from-source` builds the agent on the server and needs Go there. The installer is idempotent — run it again to update the agent binary.
+- `--listen` must be an address the core can reach (VPN or LAN). The default `127.0.0.1` is only reachable from the same machine.
+- `--pods` adds Podman pods (default path `~/.config/containers/systemd`, override with `--pods-path`), `--pods-rootful` adds those in `/etc/containers/systemd` (the agent then runs as root), `--no-docker` is for hosts without Docker.
+- `--base <raw-url>` installs from a fork, `--src <folder>` from a local checkout.
 
-For Podman pods add `--pods` (default path `~/.config/containers/systemd`, override with `--pods-path`). For rootful pods in `/etc/containers/systemd` add `--pods-rootful`; the agent then runs as root and still serves the rootless pods of `--user`. On a host without Docker add `--no-docker` as well — the agent then manages pods only.
+The agent is built on the server: with Go if it is installed, otherwise in a temporary container. See [`agent/README.md`](agent/README.md) for details, firewall rules and troubleshooting.
 
-**Do not skip `--listen`.** The agent binds to `127.0.0.1` by default, which makes it unreachable from the core on another machine. Use the address of the interface the core reaches it on (VPN or LAN). See [`agent/README.md`](agent/README.md) for details, firewall rules and troubleshooting.
+</details>
 
 ---
 

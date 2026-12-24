@@ -226,8 +226,8 @@
 			</div>
 			<details style="margin-top: var(--space-2);">
 				<summary>{t('servers.installOneliner')}</summary>
-				<p style="color: var(--color-text-dim);">{t('servers.rawBaseHint')}</p>
-				<code style="word-break: break-all; display: block; padding: var(--space-2); background: var(--color-bg); border-radius: var(--radius); font-size: 0.8rem;">curl -fsSL RAW-BASE/agent/install.sh | sudo sh -s -- --base RAW-BASE --token {form.created.token}</code>
+				<p style="color: var(--color-text-dim);">{t('servers.installHint')}</p>
+				<code style="word-break: break-all; display: block; padding: var(--space-2); background: var(--color-bg); border-radius: var(--radius); font-size: 0.8rem;">curl -fsSL https://raw.githubusercontent.com/s4msy/dockposer/main/install.sh | sudo sh -s -- agent --token {form.created.token}</code>
 			</details>
 		{:else}
 			<p>{t('servers.registeredOwnToken')}</p>

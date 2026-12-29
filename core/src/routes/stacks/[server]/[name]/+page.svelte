@@ -8,7 +8,7 @@
 	import UpdatesCard from '#lib/components/UpdatesCard.svelte';
 	import { updateKey, watchUpdating } from '#lib/updating.ts';
 	import StackLeftovers from '#lib/components/StackLeftovers.svelte';
-	import { formatBytes, type LeftVolume } from '#lib/leftovers.ts';
+	import VolumeChoice from '#lib/components/VolumeChoice.svelte';
 	import UpdateHistory from '#lib/components/UpdateHistory.svelte';
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 	const t = $derived(translator(page.data.locale ?? 'en'));
@@ -49,8 +49,6 @@
 	let showDanger = $state(false);
 	let envOpen = $state(false);
 	let confirmName = $state('');
-	// Volumes des Stacks für die Frage beim Löschen; ohne Antwort bleibt sie weg
-	let ownVolumes = $state<LeftVolume[]>([]);
 	const stackStopped = $derived(
 		containers.length === 0 || !containers.some((c) => c.State === 'running' || c.State === 'restarting')
 	);
@@ -62,12 +60,6 @@
 			.filter((c) => c.State === 'running' && !c.Health)
 			.map((c) => c.Service || c.Name)
 	);
-	$effect(() => {
-		if (!showDanger || !stackStopped) return;
-		fetch(`/api/leftovers/${data.server.id}?volumesOf=${encodeURIComponent(data.name)}`)
-			.then(async (r) => (ownVolumes = r.ok ? await r.json() : []))
-			.catch(() => {});
-	});
 	let stats = $state<Record<string, { cpu: string; mem: string }>>({});
 
 	// Live-Polling: ps + stats alle 5s — aber nur, solange jemand hinsieht.
@@ -597,14 +589,7 @@
 			<form method="POST" action="?/deleteStack" {@attach enhance()}>
 				<label for="confirmName">{t('stack.deleteConfirmLabel', { name: data.name })}</label>
 				<input id="confirmName" name="confirmName" bind:value={confirmName} autocomplete="off" placeholder={data.name} />
-				{#if ownVolumes.length}
-					<label style="display: flex; align-items: center; gap: var(--space-2); min-height: 44px; margin-bottom: var(--space-2);">
-						<input type="checkbox" name="volumes" value={JSON.stringify(ownVolumes.map((v) => v.name))} style="width: auto; min-height: 0; margin: 0; flex-shrink: 0;" />
-						<span style="overflow-wrap: anywhere;">{t('left.withStack', {
-							names: ownVolumes.map((v) => (v.bytes === null ? v.name : `${v.name} (${formatBytes(v.bytes, page.data.locale ?? 'en')})`)).join(', ')
-						})}</span>
-					</label>
-				{/if}
+				<VolumeChoice serverId={data.server.id} stack={data.name} kind="stack" />
 				<button
 					disabled={confirmName !== data.name}
 					style="background: var(--color-crit);"

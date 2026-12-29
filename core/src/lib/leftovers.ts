@@ -1,4 +1,5 @@
-// Reste je Stack: gemeinsame Typen und das Laden im Browser.
+// Reste je Stack und Pod: gemeinsame Typen und das Laden im Browser.
+import type { StackKind } from './updates.ts';
 
 export interface LeftImage {
 	id: string;
@@ -32,6 +33,8 @@ export interface LeftFolder {
 }
 
 export interface LeftoverGroup {
+	/** Docker-Stack, rootless oder rootful Pod — jede Art hat eigene Images und Volumes */
+	kind: StackKind;
 	/** Leer = Herkunft unbekannt; mehrere, wenn sich Stacks ein altes Image teilen */
 	stacks: string[];
 	/** Den Stack gibt es nicht mehr */
@@ -46,9 +49,12 @@ export interface LeftoverReport {
 	groups: LeftoverGroup[];
 	/** Stacks, deren Compose-Datei sich nicht auswerten lässt */
 	unchecked: string[];
+	/** Bereiche, die gar nicht antworten, mit Grund */
+	problems: string[];
 }
 
 export interface LeftoverRequest {
+	kind: StackKind;
 	images?: string[];
 	containers?: string[];
 	volumes?: string[];
@@ -65,6 +71,15 @@ export const groupBytes = (g: LeftoverGroup) =>
 
 /** Alte Images, die „überall löschen" mitnimmt: alles außer Images mit Tag und unbekannter Herkunft. */
 export const bulkImages = (groups: LeftoverGroup[]) => groups.flatMap((g) => g.images.filter((i) => g.stacks.length > 0 || !i.tagged));
+
+/** Dasselbe als Aufträge, einer je Art */
+export function bulkRequests(groups: LeftoverGroup[]): LeftoverRequest[] {
+	return [...new Set(groups.map((g) => g.kind))]
+		.map((kind) => ({ kind, images: bulkImages(groups.filter((g) => g.kind === kind)).map((i) => i.id) }))
+		.filter((r) => r.images.length > 0);
+}
+
+export const groupKey = (g: LeftoverGroup) => JSON.stringify([g.kind, g.stacks, g.gone]);
 
 // Docker rechnet dezimal, wir bleiben dabei
 export function formatBytes(bytes: number, locale: string): string {

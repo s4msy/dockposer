@@ -6,6 +6,7 @@ import { servers } from '#lib/server/db/schema.ts';
 import { decrypt } from '#lib/server/crypto.ts';
 import { AgentError, fetchStackVolumes } from '#lib/server/agents/client.ts';
 import { agentTooOld, getLeftovers, removeLeftovers, UpdateRunning } from '#lib/server/leftovers.ts';
+import { isPodKind, type StackKind } from '#lib/updates.ts';
 import { translator } from '#lib/i18n/index.ts';
 
 async function loadServer(id: string) {
@@ -21,13 +22,15 @@ function explain(e: unknown, locale: App.Locals['locale']): never {
 	error(502, e instanceof AgentError ? e.message : t('stack.unknownError'));
 }
 
+const kindFrom = (v: unknown): StackKind => (typeof v === 'string' && isPodKind(v) ? v : 'stack');
+
 /** Reste des Servers; 202, solange noch gemessen wird. Mit ?volumesOf=… die Volumes eines Stacks. */
 export const GET: RequestHandler = async ({ locals, params, url }) => {
 	if (!locals.user) error(401, 'nicht angemeldet');
 	const server = await loadServer(params.server);
 	const stack = url.searchParams.get('volumesOf');
 	try {
-		if (stack) return Response.json(await fetchStackVolumes(server.baseUrl, decrypt(server.agentTokenEnc), stack));
+		if (stack) return Response.json(await fetchStackVolumes(server.baseUrl, decrypt(server.agentTokenEnc), stack, kindFrom(url.searchParams.get('kind'))));
 		// Nicht minutenlang offen halten: Ein Proxy davor bräche ab
 		const report = await Promise.race([
 			getLeftovers(server, url.searchParams.has('fresh')),
@@ -48,7 +51,7 @@ export const POST: RequestHandler = async ({ locals, params, request }) => {
 	if (!body || typeof body !== 'object') error(400, 'ungültige Anfrage');
 	try {
 		return Response.json(
-			await removeLeftovers(server, { images: strings(body.images), containers: strings(body.containers), volumes: strings(body.volumes) })
+			await removeLeftovers(server, { kind: kindFrom(body.kind), images: strings(body.images), containers: strings(body.containers), volumes: strings(body.volumes) })
 		);
 	} catch (e) {
 		explain(e, locals.locale);

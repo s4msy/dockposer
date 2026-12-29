@@ -8,6 +8,8 @@
 	import CodeEditor from '#lib/components/CodeEditor.svelte';
 	import UpdatesCard from '#lib/components/UpdatesCard.svelte';
 	import { updateKey, watchUpdating } from '#lib/updating.ts';
+	import StackLeftovers from '#lib/components/StackLeftovers.svelte';
+	import VolumeChoice from '#lib/components/VolumeChoice.svelte';
 	import UpdateHistory from '#lib/components/UpdateHistory.svelte';
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 	const t = $derived(translator(page.data.locale ?? 'en'));
@@ -425,6 +427,8 @@
 
 <UpdateHistory history={data.history} />
 
+<StackLeftovers serverId={data.server.id} stack={data.name} kind={data.kind} paused={locked || data.agentOffline} version={data} />
+
 <div class="card">
 	<strong>{t('pod.files')}</strong>
 	{#if data.path}<small style="color: var(--color-text-dim); display: block; overflow-wrap: anywhere;"><code>{data.path}</code></small>{/if}
@@ -551,6 +555,7 @@
 			<form method="POST" action={`?/deletePod${scopeQ}`} {@attach enhance()}>
 				<label for="confirmName">{t('stack.deleteConfirmLabel', { name: data.name })}</label>
 				<input id="confirmName" name="confirmName" bind:value={confirmName} autocomplete="off" placeholder={data.name} />
+				<VolumeChoice serverId={data.server.id} stack={data.name} kind={data.kind} />
 				<button disabled={confirmName !== data.name} style="background: var(--color-crit);">{t('stack.deleteConfirmBtn')}</button>
 			</form>
 		{/if}

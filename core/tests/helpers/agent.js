@@ -50,6 +50,20 @@ export async function startAgent() {
 		res.end(lines.join(''));
 	};
 
+	const remove = (from, body) => {
+		const want = JSON.parse(body);
+		const failed = [];
+		let removed = 0;
+		for (const [kind, key] of [['images', 'id'], ['containers', 'id'], ['volumes', 'name']]) {
+			for (const x of want[kind] ?? []) {
+				if (x === state.stuck) failed.push({ name: x, error: 'wird noch benutzt' });
+				else removed++;
+			}
+			from[kind] = from[kind].filter((l) => !want[kind]?.includes(l[key]) || l[key] === state.stuck);
+		}
+		return { removed, bytes: want.images?.length ? 4.2e9 : 0, failed };
+	};
+
 	const routes = [
 		['GET /v1/health', () => ({ version: '0.9.9', docker_version: '29', disk: { stacks_path: '/srv/stacks', free_bytes: 6e11, total_bytes: 1e12 }, pods: { enabled: true, path: '/p', podman_version: '6.0.1', problem: '', scopes: [{ name: 'user', path: '/p', enabled: true, problem: '' }] } })],
 		['GET /v1/stacks', () => state.stacks],
@@ -62,20 +76,11 @@ export async function startAgent() {
 			return state.leftovers;
 		}],
 		['GET /v1/owners', () => state.owners],
-		['POST /v1/leftovers/delete', (_, body) => {
-			const want = JSON.parse(body);
-			const failed = [];
-			let removed = 0;
-			for (const [kind, key] of [['images', 'id'], ['containers', 'id'], ['volumes', 'name']]) {
-				for (const x of want[kind] ?? []) {
-					if (x === state.stuck) failed.push({ name: x, error: 'wird noch benutzt' });
-					else removed++;
-				}
-				state.leftovers[kind] = state.leftovers[kind].filter((l) => !want[kind]?.includes(l[key]) || l[key] === state.stuck);
-			}
-			return { removed, bytes: want.images?.length ? 4.2e9 : 0, failed };
-		}],
+		['POST /v1/leftovers/delete', (_, body) => remove(state.leftovers, body)],
+		['POST /v1/pods-leftovers/delete', (_, body) => remove(state.leftovers.pods[0], body)],
 		['GET /v1/stacks/:n/volumes', (n) => [{ name: `${n}_data`, anonymous: false, bytes: 1.8e9 }]],
+		['GET /v1/pods/:n/volumes', (n) => [{ name: `systemd-${n}`, anonymous: false, bytes: null }]],
+		['DELETE /v1/pods/:n', (n) => (delete state.pods[n], { deleted: true, name: n })],
 		['DELETE /v1/stacks/:n', (n) => ((state.stacks = state.stacks.filter((s) => s.name !== n)), { deleted: true, name: n })],
 		['GET /v1/git/status', () => ({ git_installed: true, is_repo: true, remote: '', branch: 'main', dirty_files: 0, path: '/srv/stacks' })],
 		['POST /v1/git/init', () => ({ repo_created: false, gitignore_written: false, gitignore_existed: true })],

@@ -1,5 +1,5 @@
 import type { LeftContainer, LeftFolder, LeftImage, LeftoverRequest, LeftoverResult, LeftVolume } from '#lib/leftovers.ts';
-import type { StackKind } from '#lib/updates.ts';
+import { podScopeOf, type StackKind } from '#lib/updates.ts';
 // Agent-Client: Core → Agent, HTTP + Bearer-Token. TLS macht der Proxy vor dem Agent.
 
 export interface AgentHealth {
@@ -334,27 +334,33 @@ export const deletePin = (baseUrl: string, token: string, stack: string) =>
 	);
 
 // ── Reste (ab Agent 0.9.8) ──────────────────────────────────────────────
+export interface AgentOwners {
+	images: Record<string, string[]>;
+	volumes: Record<string, string>;
+}
 export interface AgentLeftovers {
 	images: LeftImage[];
 	containers: LeftContainer[];
 	volumes: LeftVolume[];
 	folders: LeftFolder[];
 	unchecked: string[];
-	owners: { images: Record<string, string[]>; volumes: Record<string, string> };
+	owners: AgentOwners;
 }
+/** pods fehlt bei Agent 0.9.8 */
+export type ServerLeftovers = AgentLeftovers & { pods?: (AgentLeftovers & { scope: PodScope; problem?: string })[] };
 
 // Volumes messen heißt: die Platte ablaufen. Auf vollen Servern dauert das Minuten.
 export const fetchLeftovers = (baseUrl: string, token: string) =>
-	agentFetch<AgentLeftovers>(baseUrl, token, '/v1/leftovers', {}, 290_000);
+	agentFetch<ServerLeftovers>(baseUrl, token, '/v1/leftovers', {}, 290_000);
 
 export const fetchOwners = (baseUrl: string, token: string) =>
-	agentFetch<AgentLeftovers['owners']>(baseUrl, token, '/v1/owners', {}, 10_000);
+	agentFetch<AgentOwners & { pods?: (AgentOwners & { scope: PodScope })[] }>(baseUrl, token, '/v1/owners', {}, 10_000);
 
-export const deleteLeftovers = (baseUrl: string, token: string, what: LeftoverRequest) =>
-	agentFetch<LeftoverResult>(baseUrl, token, '/v1/leftovers/delete', { method: 'POST', body: JSON.stringify(what) }, 290_000);
+export const deleteLeftovers = (baseUrl: string, token: string, { kind, ...what }: LeftoverRequest) =>
+	agentFetch<LeftoverResult>(baseUrl, token, kind === 'stack' ? '/v1/leftovers/delete' : `/v1/pods-leftovers/delete?scope=${podScopeOf(kind)}`, { method: 'POST', body: JSON.stringify(what) }, 290_000);
 
-export const fetchStackVolumes = (baseUrl: string, token: string, stack: string) =>
-	agentFetch<LeftVolume[]>(baseUrl, token, `/v1/stacks/${encodeURIComponent(stack)}/volumes`, {}, 50_000);
+export const fetchStackVolumes = (baseUrl: string, token: string, stack: string, kind: StackKind) =>
+	agentFetch<LeftVolume[]>(baseUrl, token, `${agentBase(kind)}/${encodeURIComponent(stack)}/volumes${kind === 'stack' ? '' : `?scope=${podScopeOf(kind)}`}`, {}, 50_000);
 
 // ── Pods (Podman/Quadlet, ab Agent 0.5.0) ───────────────────────────────
 // Gleiches Format wie Stacks: Liste, ps und Stats sind deckungsgleich.

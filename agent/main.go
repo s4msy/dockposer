@@ -32,7 +32,7 @@ import (
 	"time"
 )
 
-const version = "0.9.8"
+const version = "0.9.9"
 
 var (
 	token      string
@@ -95,10 +95,12 @@ func main() {
 	mux.HandleFunc("POST /v1/stacks/{name}/down", dockerOnly(action("down")))
 	mux.HandleFunc("POST /v1/stacks/{name}/pull", dockerOnly(action("pull")))
 	mux.HandleFunc("POST /v1/stacks/{name}/restart", dockerOnly(action("restart")))
-	mux.HandleFunc("GET /v1/leftovers", dockerOnly(handleLeftovers))
-	mux.HandleFunc("GET /v1/owners", dockerOnly(handleOwners))
+	mux.HandleFunc("GET /v1/leftovers", handleLeftovers)
+	mux.HandleFunc("GET /v1/owners", handleOwners)
 	mux.HandleFunc("POST /v1/leftovers/delete", dockerOnly(handleLeftoversDelete))
 	mux.HandleFunc("GET /v1/stacks/{name}/volumes", dockerOnly(handleStackVolumes))
+	mux.HandleFunc("GET /v1/pods/{name}/volumes", handlePodVolumes)
+	mux.HandleFunc("POST /v1/pods-leftovers/delete", handlePodLeftoversDelete)
 	mux.HandleFunc("GET /v1/events", handleEvents)
 	mux.HandleFunc("GET /v1/containers/{id}/logs", dockerOnly(handleLogs))
 	mux.HandleFunc("GET /v1/pods", handlePods)

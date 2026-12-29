@@ -22,6 +22,7 @@ import {
 } from '#lib/server/agents/client.ts';
 import { checkStackUpdates } from '#lib/server/updates/checker.ts';
 import { syncUpdateAlert } from '#lib/server/updates/notify.ts';
+import { rememberOwners, removeVolumes, volumesFrom } from '#lib/server/leftovers.ts';
 import { loadHistory } from '#lib/server/updates/history.ts';
 import type { UpdateEntry } from '#lib/updates.ts';
 import type { PodScope } from '#lib/server/agents/client.ts';
@@ -234,10 +235,14 @@ export const actions: Actions = {
 		const t = translator(locals.locale);
 		const server = await loadServer(params.server);
 		const scope = scopeOf(url);
-		const confirmName = String((await request.formData()).get('confirmName') ?? '').trim();
+		const form = await request.formData();
+		const confirmName = String(form.get('confirmName') ?? '').trim();
+		const volumes = volumesFrom(form);
+		if (!volumes) return fail(400, { deleteError: t('stack.unknownError') });
 		if (confirmName !== params.name) return fail(400, { deleteError: t('stack.deleteNameMismatch') });
 		try {
 			// Der Agent prüft selbst live, ob noch etwas läuft (409)
+			await rememberOwners(server);
 			await deletePod(
 				server.baseUrl,
 				decrypt(server.agentTokenEnc),
@@ -249,6 +254,7 @@ export const actions: Actions = {
 			return fail(502, { deleteError: e instanceof AgentError ? e.message : t('stack.deleteFailed') });
 		}
 		await db.delete(stacks).where(podWhere(server.id, params.name, scope));
+		if (!(await removeVolumes(server, kindOf(scope), volumes))) redirect(303, '/settings/servers');
 		redirect(303, '/');
 	},
 

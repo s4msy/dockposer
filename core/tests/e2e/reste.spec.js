@@ -25,14 +25,22 @@ test.beforeEach(({ ready: { agent, db } }) => {
 			volumes: [volume('immich_alt', { stack: 'immich' }), volume(anon, { anonymous: true, bytes: null }), volume('paperless2_db', { project: 'paperless2' })],
 			folders: [{ stack: 'immich', name: 'postgres-14', bytes: 5e9, partial: true }],
 			unchecked: ['kaputt'],
-			owners: { images: {}, volumes: {} }
+			owners: { images: {}, volumes: {} },
+			pods: [{
+				scope: 'user',
+				images: [image('1a'.repeat(32), { name: 'nginx:1', stacks: ['nogon'], bytes: 2e9 }), image('2a'.repeat(32), { name: 'alpine:3', tagged: true })],
+				containers: [], folders: [], unchecked: [], owners: { images: {}, volumes: {} },
+				volumes: [volume('nogon-alt'), volume('raetsel')]
+			}]
 		}
 	});
 	db.prepare('delete from resource_owners').run();
-	const add = db.prepare("insert into resource_owners(server_id,kind,ref,stack,seen_at) values(1,?,?,?,?)");
+	const add = db.prepare("insert into resource_owners(server_id,kind,ref,stack,seen_at,stack_kind) values(1,?,?,?,?,?)");
 	const now = Math.floor(Date.now() / 1000);
-	add.run('image', id('b'), 'immich', now);
-	add.run('volume', anon, 'weg', now); // Stack gibt es nicht mehr
+	add.run('image', id('b'), 'immich', now, 'stack');
+	add.run('volume', 'nogon-alt', 'nogon', now, 'pod');
+	add.run('volume', 'raetsel', 'immich', now, 'stack'); // andere Art: zählt nicht
+	add.run('volume', anon, 'weg', now, 'stack'); // Stack gibt es nicht mehr
 	if (!db.prepare('select 1 from update_runs').get()) {
 		const stack = db.prepare("select id from stacks where name='wiki'").get().id;
 		db.prepare("insert into update_runs(stack_id,trigger,old_digests_json,started_at) values(?,'manual',?,?)").run(stack, JSON.stringify({ app: `docker.io/library/nginx@${OLD}` }), now);
@@ -51,8 +59,10 @@ const group = (page, title) => page.locator('details.group').filter({ has: page.
 test('Server: jeder Rest steht beim richtigen Stack', async ({ page }) => {
 	await openServer(page);
 	await expect(page.locator('details.group summary strong')).toHaveText([
-		'immich', 'immich, paperless', 'paperless2 (kein Stack mehr)', 'weg (kein Stack mehr)', 'wiki', 'Herkunft unbekannt'
+		'immich', 'immich, paperless', 'nogon', 'paperless2 (kein Stack mehr)', 'weg (kein Stack mehr)', 'wiki', 'Herkunft unbekannt', 'Herkunft unbekannt'
 	]);
+	await expect(group(page, 'nogon').locator('summary')).toContainText(/Podman\s+1 altes Image, 1 Volume/);
+	await expect(group(page, 'Herkunft unbekannt').last()).toContainText('raetsel');
 	await expect(group(page, 'immich').locator('summary')).toContainText('2 alte Images, 1 Container, 1 Volume, 1 Ordner');
 	await expect(group(page, 'immich').locator('summary')).toContainText('4 GB');
 	await expect(group(page, 'wiki').locator('summary')).toContainText('1 altes Image');
@@ -67,12 +77,14 @@ test('Alle alten Images: ein Klick, ohne Volumes und ohne Images fremder Herkunf
 	expect(deletes(ready.agent)).toEqual([]);
 	page.once('dialog', (d) => d.accept());
 	await button.click();
-	await expect(page.getByRole('status')).toContainText('5 gelöscht. 4,2 GB frei geworden.');
+	await expect(page.getByRole('status')).toContainText('6 gelöscht. 8,4 GB frei geworden.');
 	const [sent] = deletes(ready.agent);
+	const pods = ready.agent.calls.filter((c) => c.path === '/v1/pods-leftovers/delete');
+	expect(pods.map((c) => JSON.parse(c.body))).toEqual([{ images: ['1a'.repeat(32)], containers: [], volumes: [] }]);
 	expect(sent.images.sort()).toEqual([id('a'), id('b'), id('c'), id('e'), OLD].sort());
 	expect([...sent.volumes, ...sent.containers]).toEqual([]);
 	await expect(button).toHaveCount(0);
-	await expect(group(page, 'Herkunft unbekannt')).toContainText('golang:1');
+	await expect(group(page, 'Herkunft unbekannt').first()).toContainText('golang:1');
 });
 
 test('Stack: Zeile mit Summe, Volumes nur einzeln und mit Rückfrage', async ({ page, ready }) => {
@@ -160,4 +172,49 @@ test('Stack löschen: Volumes nur mit Haken', async ({ page, ready }) => {
 	await page.waitForURL(ready.url + '/');
 	const order = calls.filter((c) => c.method === 'DELETE' || c.path.endsWith('/delete')).map((c) => `${c.method} ${c.path} ${c.body}`);
 	expect(order).toEqual(['DELETE /v1/stacks/wiki ', 'POST /v1/leftovers/delete {"volumes":["wiki_data"]}']);
+});
+
+test('Pod: eigene Reste auf der Seite, Löschen geht an Podman', async ({ page, ready }) => {
+	await openServer(page);
+	await page.goto('/pods/1/nogon');
+	const line = page.locator('summary', { hasText: 'Reste:' });
+	await expect(line).toContainText('1 altes Image, 1 Volume · 2 GB');
+	await line.click();
+	await expect(page.getByText('Volumes, die der Pod nicht mehr nutzt')).toBeVisible();
+	page.once('dialog', (d) => d.accept());
+	await page.getByRole('button', { name: 'Löschen: Volume nogon-alt' }).click();
+	await expect(page.getByText('1 gelöscht.')).toBeVisible();
+	const sent = ready.agent.calls.filter((c) => c.path.endsWith('leftovers/delete'));
+	expect(sent.map((c) => [c.path, JSON.parse(c.body).volumes])).toEqual([['/v1/pods-leftovers/delete', ['nogon-alt']]]);
+});
+
+test('Pod: Herkunft wird vor jeder Aktion gemerkt, denn danach fehlt der Container', async ({ ready }) => {
+	ready.agent.state.owners = { images: {}, volumes: {}, pods: [{ scope: 'user', images: {}, volumes: { 'systemd-daten': 'nogon' } }] };
+	const Cookie = `dockposer_session=${await ready.login()}`;
+	await (await ready.request('/api/agent/1/nogon/action/stop?kind=pod', { method: 'POST', headers: { Cookie } })).text();
+	expect(ready.agent.calls.map((c) => c.path).filter((p) => /owners|stop$/.test(p))).toEqual(['/v1/owners', '/v1/pods/nogon/stop']);
+	expect(ready.db.prepare("select stack, stack_kind from resource_owners where ref='systemd-daten'").all()).toEqual([{ stack: 'nogon', stack_kind: 'pod' }]);
+});
+
+test('Pod löschen: Volumes nur mit Haken', async ({ page, ready }) => {
+	const { state, calls } = ready.agent;
+	await page.goto('/pods/1/ruht');
+	await page.getByRole('button', { name: /^Pod löschen/ }).click();
+	const box = page.getByRole('checkbox', { name: 'Auch die Volumes mit allen Daten löschen: systemd-ruht' });
+	await expect(box).not.toBeChecked();
+	await page.locator('#confirmName').fill('ruht');
+	await box.check();
+	state.leftovers.pods[0].volumes.push(volume('systemd-ruht'));
+	await page.locator('form[action^="?/deletePod"] button').click();
+	await page.waitForURL(ready.url + '/');
+	expect(calls.filter((c) => c.method === 'DELETE' || c.path.endsWith('/delete')).map((c) => `${c.method} ${c.path} ${c.body}`)).toEqual([
+		'DELETE /v1/pods/ruht ', 'POST /v1/pods-leftovers/delete {"volumes":["systemd-ruht"]}'
+	]);
+});
+
+test('Antwortet Podman nicht, steht der Grund da und der Rest bleibt sichtbar', async ({ page, ready }) => {
+	Object.assign(ready.agent.state.leftovers.pods[0], { problem: 'Quadlet-Generator nicht gefunden' });
+	await openServer(page);
+	await expect(page.getByText('Podman (rootless): Quadlet-Generator nicht gefunden')).toBeVisible();
+	await expect(group(page, 'immich')).toBeVisible();
 });

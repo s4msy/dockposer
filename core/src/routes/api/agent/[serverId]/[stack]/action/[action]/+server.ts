@@ -30,7 +30,7 @@ export const POST: RequestHandler = async ({ locals, params, url }) => {
 	// Eigene Aktionen sollen keine Exit-Alerts auslösen (Projektname = normalisierter Ordnername)
 	engine.suppress(server.id, params.stack.toLowerCase().replace(/[^a-z0-9_-]/g, ''));
 	// Was der Container jetzt benutzt, ist danach vielleicht ein Rest
-	if (!isPod && params.action !== 'restart') await rememberOwners(server);
+	if (isPod || params.action !== 'restart') await rememberOwners(server); // Pods verlieren ihren Container bei jedem Neustart
 	try {
 		const upstream = await agentStream(
 			server.baseUrl,
@@ -109,7 +109,7 @@ export const POST: RequestHandler = async ({ locals, params, url }) => {
 			})();
 		}
 
-		if (params.action !== 'update' && !isPod) {
+		if (params.action !== 'update') {
 			body = body.pipeThrough(new TransformStream({ flush: () => forgetLeftovers(server.id) })) as typeof body;
 		}
 

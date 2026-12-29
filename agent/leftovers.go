@@ -81,6 +81,12 @@ type leftovers struct {
 	Owners     owners          `json:"owners"`
 }
 
+// Antwort für den ganzen Server: Docker obenauf, Podman je Bereich
+type serverLeftovers struct {
+	leftovers
+	Pods []podLeftovers `json:"pods"`
+}
+
 // ── Docker-API ──
 // Direkt über den Socket statt über die CLI: `docker system df -v` misst immer
 // auch ALLE Volumes und Container. Das kann auf vollen Platten Minuten dauern.
@@ -372,10 +378,7 @@ func realTags(im apiImage) []string {
 // ── Auswertung (ohne Docker testbar) ──
 
 func findLeftovers(stacks []stackConfig, cs []apiContainer, images []apiImage, volumes []apiVolume) leftovers {
-	l := leftovers{
-		Images: []leftImage{}, Containers: []leftContainer{}, Volumes: []leftVolume{}, Folders: []leftFolder{}, Unchecked: []string{},
-		Owners: owners{Images: map[string][]string{}, Volumes: map[string]string{}},
-	}
+	l := emptyLeftovers()
 	byProject := map[string]*stackConfig{}
 	byDir := map[string]*stackConfig{}
 	for i := range stacks {
@@ -610,13 +613,28 @@ const minFolder = 1_000_000 // kleinere Ordner sind den Hinweis nicht wert
 
 // GET /v1/leftovers
 func handleLeftovers(w http.ResponseWriter, r *http.Request) {
-	l, stacks, cs, err := scanLeftovers(r.Context())
+	res := serverLeftovers{leftovers: emptyLeftovers(), Pods: []podLeftovers{}}
+	if dockerEnabled() {
+		l, err := dockerLeftovers(r.Context())
+		if err != nil {
+			httpErr(w, 502, "Docker antwortet nicht: "+err.Error())
+			return
+		}
+		res.leftovers = l
+	}
+	for _, sc := range enabledScopes() {
+		res.Pods = append(res.Pods, podLeftoversReport(r.Context(), sc))
+	}
+	writeJSON(w, res)
+}
+
+func dockerLeftovers(ctx context.Context) (leftovers, error) {
+	l, stacks, cs, err := scanLeftovers(ctx)
 	if err != nil {
-		httpErr(w, 502, "Docker antwortet nicht: "+err.Error())
-		return
+		return l, err
 	}
 	if len(l.Volumes) > 0 {
-		sizes := volumeSizes(r.Context())
+		sizes := volumeSizes(ctx)
 		for i := range l.Volumes {
 			if n, ok := sizes[l.Volumes[i].Name]; ok {
 				l.Volumes[i].Bytes = &n
@@ -635,32 +653,49 @@ func handleLeftovers(w http.ResponseWriter, r *http.Request) {
 	for _, s := range stacks {
 		binds = append(binds, s.Binds...)
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	fctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	for _, s := range stacks {
 		for _, name := range oldFolders(s, binds) {
-			size, partial := folderSize(ctx, filepath.Join(s.Dir, name))
+			size, partial := folderSize(fctx, filepath.Join(s.Dir, name))
 			if size >= minFolder || partial {
 				l.Folders = append(l.Folders, leftFolder{Stack: s.Name, Name: name, Bytes: size, Partial: partial})
 			}
 		}
 	}
 	sort.Slice(l.Images, func(i, j int) bool { return l.Images[i].Created > l.Images[j].Created })
-	writeJSON(w, l)
+	return l, nil
 }
 
 // GET /v1/owners — nur die Zuordnung, ohne etwas zu messen
 func handleOwners(w http.ResponseWriter, r *http.Request) {
-	var cs []apiContainer
-	if err := dockerAPI(r.Context(), "GET", "/containers/json?all=1", 30*time.Second, &cs); err != nil {
-		httpErr(w, 502, "Docker antwortet nicht: "+err.Error())
-		return
+	type podOwnersOf struct {
+		Scope string `json:"scope"`
+		owners
 	}
-	var stacks []stackConfig
-	for _, n := range stackNames() {
-		stacks = append(stacks, stackConfig{Name: n, Dir: filepath.Join(stacksDir, n), Project: projectNameFor(n)})
+	res := struct {
+		owners
+		Pods []podOwnersOf `json:"pods"`
+	}{emptyLeftovers().Owners, []podOwnersOf{}}
+	if dockerEnabled() {
+		var cs []apiContainer
+		if err := dockerAPI(r.Context(), "GET", "/containers/json?all=1", 30*time.Second, &cs); err != nil {
+			httpErr(w, 502, "Docker antwortet nicht: "+err.Error())
+			return
+		}
+		var stacks []stackConfig
+		for _, n := range stackNames() {
+			stacks = append(stacks, stackConfig{Name: n, Dir: filepath.Join(stacksDir, n), Project: projectNameFor(n)})
+		}
+		res.owners = findLeftovers(stacks, cs, nil, nil).Owners
 	}
-	writeJSON(w, findLeftovers(stacks, cs, nil, nil).Owners)
+	for _, sc := range enabledScopes() {
+		if cs, err := podmanAllMounts(r.Context(), sc); err == nil {
+			pods, _ := readPodSources(sc)
+			res.Pods = append(res.Pods, podOwnersOf{sc.Name, podOwners(pods, cs)})
+		}
+	}
+	writeJSON(w, res)
 }
 
 // GET /v1/stacks/{name}/volumes — für die Frage beim Löschen eines Stacks
@@ -699,13 +734,32 @@ type leftFailure struct {
 	Error string `json:"error"`
 }
 
+type leftRequest struct {
+	Images     []string `json:"images"`
+	Containers []string `json:"containers"`
+	Volumes    []string `json:"volumes"`
+}
+
+type leftResult struct {
+	Removed int           `json:"removed"`
+	Bytes   int64         `json:"bytes"` // nur Images
+	Failed  []leftFailure `json:"failed"`
+}
+
+var errLeftGone error = &dockerError{409, "wird inzwischen benutzt oder ist schon weg"}
+
+func (res *leftResult) add(name string, err error) bool {
+	if err != nil {
+		res.Failed = append(res.Failed, leftFailure{name, err.Error()})
+		return false
+	}
+	res.Removed++
+	return true
+}
+
 // POST /v1/leftovers/delete {images: [ID], containers: [ID], volumes: [Name]}
 func handleLeftoversDelete(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Images     []string `json:"images"`
-		Containers []string `json:"containers"`
-		Volumes    []string `json:"volumes"`
-	}
+	var req leftRequest
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
 		httpErr(w, 400, "ungültige Anfrage")
 		return
@@ -717,20 +771,8 @@ func handleLeftoversDelete(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, 502, "Docker antwortet nicht: "+err.Error())
 		return
 	}
-	res := struct {
-		Removed int           `json:"removed"`
-		Bytes   int64         `json:"bytes"` // nur Images
-		Failed  []leftFailure `json:"failed"`
-	}{Failed: []leftFailure{}}
-	done := func(name string, err error) bool {
-		if err != nil {
-			res.Failed = append(res.Failed, leftFailure{name, err.Error()})
-			return false
-		}
-		res.Removed++
-		return true
-	}
-	errGone := &dockerError{409, "wird inzwischen benutzt oder ist schon weg"}
+	res := leftResult{Failed: []leftFailure{}}
+	done, errGone := res.add, errLeftGone
 
 	containers := map[string]leftContainer{}
 	for _, c := range l.Containers {

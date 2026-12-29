@@ -222,9 +222,10 @@ export const resourceOwners = sqliteTable(
 		kind: text('kind', { enum: ['image', 'volume'] }).notNull(),
 		ref: text('ref').notNull(), // Image-ID bzw. Volume-Name
 		stack: text('stack').notNull(),
+		stackKind: text('stack_kind', { enum: stackKind }).notNull().default('stack'),
 		seenAt: integer('seen_at', { mode: 'timestamp' }).notNull()
 	},
-	(t) => [uniqueIndex('resource_owners_idx').on(t.serverId, t.kind, t.ref, t.stack)]
+	(t) => [uniqueIndex('resource_owners_idx').on(t.serverId, t.kind, t.ref, t.stack, t.stackKind)]
 );
 
 // ── Registry-Zugangsdaten (M5) ──────────────────────────────────────────

@@ -5,7 +5,7 @@
 	import { translator } from '#lib/i18n/index.ts';
 	import { formatBytes, type LeftoverGroup, type LeftoverRequest } from '#lib/leftovers.ts';
 
-	let { group, busy, onRemove }: { group: LeftoverGroup; busy: boolean; onRemove: (what: LeftoverRequest) => void } = $props();
+	let { group, busy, onRemove }: { group: LeftoverGroup; busy: boolean; onRemove: (what: LeftoverRequest[]) => void } = $props();
 	const locale = $derived(page.data.locale ?? 'en');
 	const t = $derived(translator(locale));
 
@@ -28,7 +28,7 @@
 		</ul>
 		<button
 			disabled={busy}
-			onclick={() => confirm(t('left.confirmImages', { count: group.images.length })) && onRemove({ images: group.images.map((i) => i.id) })}
+			onclick={() => confirm(t('left.confirmImages', { count: group.images.length })) && onRemove([{ kind: group.kind, images: group.images.map((i) => i.id) }])}
 		>{t('left.deleteImages', { size: size(sum) })}</button>
 	</section>
 {/if}
@@ -45,14 +45,14 @@
 			disabled={busy}
 			onclick={() =>
 				confirm(t('left.confirmContainers', { names: group.containers.map((c) => c.name).join(', ') })) &&
-				onRemove({ containers: group.containers.map((c) => c.id) })}
+				onRemove([{ kind: group.kind, containers: group.containers.map((c) => c.id) }])}
 		>{t('left.deleteContainers')}</button>
 	</section>
 {/if}
 
 {#if group.volumes.length}
 	<section>
-		<strong>{t('left.volumes')}</strong>
+		<strong>{t(group.kind === 'stack' ? 'left.volumes' : 'left.volumesPod')}</strong>
 		<ul>
 			{#each group.volumes as v (v.name)}
 				{const label = $derived(v.anonymous ? nameless(v.name) : v.name)}
@@ -63,7 +63,7 @@
 						class="danger"
 						disabled={busy}
 						aria-label={t('left.deleteVolume', { name: label })}
-						onclick={() => confirm(t('left.confirmVolume', { name: label, size: size(v.bytes) })) && onRemove({ volumes: [v.name] })}
+						onclick={() => confirm(t('left.confirmVolume', { name: label, size: size(v.bytes) })) && onRemove([{ kind: group.kind, volumes: [v.name] }])}
 					>{t('left.delete')}</button>
 				</li>
 			{/each}
@@ -73,7 +73,7 @@
 
 {#if group.folders.length}
 	<section>
-		<strong>{t('left.folders')}</strong>
+		<strong>{t(group.kind === 'stack' ? 'left.folders' : 'left.foldersPod')}</strong>
 		<ul>
 			{#each group.folders as f (f.name)}
 				<li><span>{f.name}/</span><span>{f.partial ? (f.bytes ? t('left.atLeast', { size: size(f.bytes) }) : t('left.sizeUnknown')) : size(f.bytes)}</span></li>

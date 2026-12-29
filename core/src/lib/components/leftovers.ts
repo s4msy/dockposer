@@ -20,23 +20,34 @@ export function summarize(groups: LeftoverGroup[], t: T): string {
 }
 
 /** Löscht und liefert den Satz für die Anzeige. */
-export async function removeLeftovers(serverId: number, what: LeftoverRequest, t: T, locale: string): Promise<string> {
-	try {
-		const res = await fetch(`/api/leftovers/${serverId}`, {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify(what)
-		});
-		const body = await res.json();
-		if (!res.ok) return body.message ?? String(res.status);
-		const { removed, bytes, failed } = body as LeftoverResult;
-		return [
-			removed ? t('left.removed', { count: removed }) + (bytes ? ` ${t('left.freed', { size: formatBytes(bytes, locale) })}` : '') : '',
-			...failed.map((f) => t('left.failed', { name: f.name.slice(0, 80), error: f.error }))
-		]
-			.filter(Boolean)
-			.join(' ');
-	} catch (e) {
-		return String(e);
+export async function removeLeftovers(serverId: number, requests: LeftoverRequest[], t: T, locale: string): Promise<string> {
+	const sum: LeftoverResult = { removed: 0, bytes: 0, failed: [] };
+	let problem = '';
+	for (const what of requests) {
+		try {
+			const res = await fetch(`/api/leftovers/${serverId}`, {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify(what)
+			});
+			const body = await res.json();
+			if (!res.ok) {
+				problem = body.message ?? String(res.status);
+				break;
+			}
+			sum.removed += body.removed;
+			sum.bytes += body.bytes;
+			sum.failed.push(...body.failed);
+		} catch (e) {
+			problem = String(e);
+			break;
+		}
 	}
+	return [
+		sum.removed ? t('left.removed', { count: sum.removed }) + (sum.bytes ? ` ${t('left.freed', { size: formatBytes(sum.bytes, locale) })}` : '') : '',
+		...sum.failed.map((f) => t('left.failed', { name: f.name.slice(0, 80), error: f.error })),
+		problem
+	]
+		.filter(Boolean)
+		.join(' ');
 }

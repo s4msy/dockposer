@@ -3,7 +3,7 @@
 	// beim Aufklappen: Das Messen kostet den Server Zeit.
 	import { page } from '$app/state';
 	import { translator } from '#lib/i18n/index.ts';
-	import { bulkImages, formatBytes, groupBytes, loadLeftovers, type LeftoverGroup, type LeftoverReport, type LeftoverRequest } from '#lib/leftovers.ts';
+	import { bulkImages, bulkRequests, formatBytes, groupBytes, groupKey, loadLeftovers, type LeftoverGroup, type LeftoverReport, type LeftoverRequest } from '#lib/leftovers.ts';
 	import { removeLeftovers, summarize } from './leftovers';
 	import LeftoverItems from './LeftoverItems.svelte';
 
@@ -36,7 +36,7 @@
 		return () => abort?.abort();
 	});
 
-	async function remove(what: LeftoverRequest) {
+	async function remove(what: LeftoverRequest[]) {
 		busy = true;
 		message = await removeLeftovers(serverId, what, t, locale);
 		await load();
@@ -44,7 +44,7 @@
 
 	const bulk = $derived(bulkImages(report?.groups ?? []));
 	const title = (g: LeftoverGroup) =>
-		!g.stacks.length ? t('left.unknown') : g.gone ? t('left.gone', { name: g.stacks.join(', ') }) : g.stacks.join(', ');
+		!g.stacks.length ? t('left.unknown') : g.gone ? t(g.kind === 'stack' ? 'left.gone' : 'left.gonePod', { name: g.stacks.join(', ') }) : g.stacks.join(', ');
 </script>
 
 <details style="margin-top: var(--space-2);" bind:open>
@@ -58,18 +58,19 @@
 		{#if bulk.length}
 			<button
 				disabled={busy}
-				onclick={() => confirm(t('left.confirmImages', { count: bulk.length })) && remove({ images: bulk.map((i) => i.id) })}
+				onclick={() => confirm(t('left.confirmImages', { count: bulk.length })) && remove(bulkRequests(report!.groups))}
 			>{t('left.deleteAllImages', { size: formatBytes(bulk.reduce((n, i) => n + i.bytes, 0), locale) })}</button>
 		{/if}
-		{#each report.groups as group (JSON.stringify([group.stacks, group.gone]))}
+		{#each report.groups as group (groupKey(group))}
 			<details class="group">
 				<summary>
-					<span><strong>{title(group)}</strong> <small>{summarize([group], t)}</small></span>
+					<span><strong>{title(group)}</strong>{#if group.kind !== 'stack'}&nbsp;<small class="kind">{group.kind === 'pod' ? 'Podman' : 'Podman · root'}</small>{/if} <small>{summarize([group], t)}</small></span>
 					<span>{groupBytes(group) ? formatBytes(groupBytes(group), locale) : ''}</span>
 				</summary>
 				<LeftoverItems {group} {busy} onRemove={remove} />
 			</details>
 		{/each}
+		{#each report.problems as p (p)}<p style="color: var(--color-warn);">{p}</p>{/each}
 		{#if report.unchecked.length}
 			<p style="color: var(--color-warn);">{t('left.unchecked', { stacks: report.unchecked.join(', ') })}</p>
 		{/if}
@@ -86,5 +87,6 @@
 	.group summary span:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 	.group summary span:last-child { white-space: nowrap; }
 	small { color: var(--color-text-dim); }
+	.kind { font-size: 0.7rem; padding: 0 var(--space-1); border: 1px solid var(--color-border); border-radius: 4px; white-space: nowrap; }
 	.again { margin-top: var(--space-3); background: transparent; color: var(--color-text); border: 1px solid var(--color-control); }
 </style>

@@ -16,6 +16,26 @@ test('Übersicht: Tabelle am Desktop, Liste auf dem Handy', async ({ page }) => 
 	await expect(row(page, 'immich').locator('.clip')).toBeHidden();
 });
 
+test('Übersicht: Handy quer und Tablet zeigen die verkürzte Tabelle', async ({ page }) => {
+	for (const [width, height] of [[667, 375], [844, 390], [768, 1024], [999, 700]]) {
+		await page.setViewportSize({ width, height });
+		await page.goto('/');
+		await expect(row(page, 'immich').locator('.clip')).toBeVisible();
+		await expect(row(page, 'immich')).toContainText('812');
+		await expect(row(page, 'paperless').locator('.compact')).toHaveText(/1\/2/);
+		await expect(row(page, 'immich').locator('.full').first()).toBeHidden();
+		await expect(page.locator('.cols').first()).toBeVisible();
+		expect(await page.evaluate(() => document.documentElement.scrollWidth), `${width}px`).toBe(width);
+		// Spaltenköpfe stehen über ihren Spalten
+		const left = (sel) => page.locator(sel).first().evaluate((e) => Math.round(e.getBoundingClientRect().left));
+		expect(Math.abs((await left('.cols > :nth-child(2)')) - (await left('a.row > .wide')))).toBeLessThan(2);
+		if (process.env.SHOTS) await page.screenshot({ path: `/tmp/t-${width}.png` });
+	}
+	await page.setViewportSize({ width: 1000, height: 700 });
+	await expect(row(page, 'immich').locator('.full').first()).toBeVisible();
+	await expect(row(page, 'paperless').locator('.compact')).toBeHidden();
+});
+
 test('Aktion läuft zum Agent und zeigt die Ausgabe', async ({ page, ready }) => {
 	await page.goto('/stacks/1/immich');
 	await page.getByRole('button', { name: 'restart', exact: true }).click();

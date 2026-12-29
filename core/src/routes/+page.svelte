@@ -18,13 +18,13 @@
 		unknown: 'overview.stateUnknown'
 	} as const;
 
-	// Verbrauch nur am breiten Bildschirm, wo ihn die Tabelle zeigt — und nur
+	// Verbrauch nur, wo ihn die Tabelle zeigt (ab Handy quer) — und nur
 	// einmal je Öffnen/Zurückkehren: Jede Messung kostet den Server ~2 Sekunden
 	// Arbeit über alle Container, dauerndes Abfragen wäre das nicht wert.
 	let usage = $state<Record<number, ServerUsage | null>>({});
 	let loading = $state(false);
 	$effect(() => {
-		const wide = window.matchMedia('(min-width: 1000px)');
+		const wide = window.matchMedia('(min-width: 640px)');
 		let last = 0;
 		async function load() {
 			if (!wide.matches || document.hidden || Date.now() - last < 30_000) return;
@@ -113,8 +113,8 @@
 		{/if}
 		{#if stacksFor(server.id).length > 0}
 			<div class="cols">
-				<span>{t('overview.colName')}</span><span>{t('overview.colState')}</span><span class="num">{t('overview.colContainers')}</span>
-				<span class="num">CPU</span><span class="num">RAM</span><span>{t('overview.colUpdates')}</span><span>{t('overview.colLastUpdate')}</span>
+				<span>{t('overview.colName')}</span><span>{t('overview.colState')}</span><span class="num full">{t('overview.colContainers')}</span>
+				<span class="num">CPU</span><span class="num">RAM</span><span>{t('overview.colUpdates')}</span><span class="full">{t('overview.colLastUpdate')}</span>
 			</div>
 		{/if}
 		<ul style="list-style:none; padding:0; margin:var(--space-2) 0 0;">
@@ -145,13 +145,13 @@
 							<span class="wide">{t('overview.updating')}</span>
 						{:else}
 						<span class="wide {stack.foreignDirs.length ? 'warn' : stack.state === 'running' ? '' : stack.state === 'stopped' ? 'crit' : 'warn'}">
-							{t(STATE[stack.state])}
+							{t(STATE[stack.state])}{#if stack.state === 'partial'}<span class="compact">&nbsp;{stack.servicesRunning}/{stack.servicesTotal}</span>{/if}
 							{#if stack.foreignDirs.length}· <span title={stack.foreignDirs.join('\n')}>{t('overview.foreign')}</span>{/if}
 							{#if stack.drift}<span class="warn">· {t('overview.drift')}</span>{/if}
 							{#if stack.openAlerts > 0}<span class="crit" title={t('overview.openAlertsTitle')}>· ⚠ {t('overview.openAlerts', { count: stack.openAlerts })}</span>{/if}
 						</span>
 						{/if}
-						<span class="wide num">{stack.servicesRunning}/{stack.servicesTotal}</span>
+						<span class="wide num full">{stack.servicesRunning}/{stack.servicesTotal}</span>
 						<span class="wide num">{use ? cpu(use.cpu) : loading ? '…' : '–'}</span>
 						<span class="wide num">{use ? size(use.mem) : loading ? '…' : '–'}</span>
 						<span class="wide clip">
@@ -164,7 +164,7 @@
 							{#if stack.automatic && !stack.foreignDirs.length}<span class="dim">· {t('overview.auto')}</span>{/if}
 							{#if stack.noAuto}<span class={stack.updates.length ? 'warn' : 'dim'}>· {t('overview.noAutoUpdate')}</span>{/if}
 						</span>
-						<span class="wide dim">
+						<span class="wide dim full">
 							{#if stack.lastRun}
 								{new Date(stack.lastRun.at).toLocaleDateString(locale, { dateStyle: 'medium' })}
 								{#if stack.lastRun.result === 'rolled_back'}<span class="crit">· {t('overview.rolledBack')}</span>
@@ -243,17 +243,18 @@
 	.dim { color: var(--color-text-dim); }
 	.wide, .cols { display: none; }
 
-	@media (min-width: 1000px) {
+	/* Handy quer und Tablet: dieselbe Tabelle ohne Containerzahl und letztes Update */
+	@media (min-width: 640px) {
 		.narrow { display: none; }
 		.wide { display: inline; }
 		.row, .cols {
 			display: grid;
-			grid-template-columns: minmax(200px, 1.5fr) minmax(130px, 1.1fr) 80px 70px 80px minmax(200px, 2fr) minmax(150px, 1fr);
-			column-gap: var(--space-4);
+			grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) 56px 68px minmax(0, 1.4fr);
+			column-gap: var(--space-3);
 		}
 		.row {
-			padding: var(--space-2) var(--space-4);
-			margin: 0 calc(-1 * var(--space-4));
+			padding: var(--space-2) var(--card-pad);
+			margin: 0 calc(-1 * var(--card-pad));
 			font-size: 0.95rem;
 		}
 		.row:hover { background: color-mix(in srgb, var(--color-primary) 6%, transparent); }
@@ -262,6 +263,17 @@
 		.cols { color: var(--color-text-dim); font-size: 0.8rem; margin-top: var(--space-3); }
 		.num { text-align: right; font-variant-numeric: tabular-nums; }
 		.clip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+		.full { display: none; }
+		.name { flex-wrap: wrap; row-gap: 0; }
+	}
+	@media (min-width: 1000px) {
+		.row, .cols {
+			grid-template-columns: minmax(200px, 1.5fr) minmax(130px, 1.1fr) 80px 70px 80px minmax(200px, 2fr) minmax(150px, 1fr);
+			column-gap: var(--space-4);
+		}
+		.full { display: inline; }
+		.compact { display: none; }
+		.name { flex-wrap: nowrap; }
 		/* Abstand zwischen rechtsbündiger Zahl und linksbündigem Text */
 		.row > :nth-last-child(2), .cols > :nth-last-child(2) { padding-left: var(--space-4); }
 	}

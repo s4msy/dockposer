@@ -11,6 +11,7 @@ import { fetchCompose, fetchStackPs, putCompose, deleteStack, fetchEditableFiles
 import { checkStackUpdates } from '#lib/server/updates/checker.ts';
 import { syncUpdateAlert } from '#lib/server/updates/notify.ts';
 import { loadHistory } from '#lib/server/updates/history.ts';
+import { forgetLeftovers, rememberOwners, removeLeftovers } from '#lib/server/leftovers.ts';
 import { redirect } from '@sveltejs/kit';
 
 async function loadServer(serverId: string) {
@@ -141,7 +142,14 @@ export const actions: Actions = {
 		const t = translator(locals.locale);
 		const server = await loadServer(params.server);
 		// Doppelte Bestätigung: Name muss exakt getippt werden
-		const confirmName = String((await request.formData()).get('confirmName') ?? '').trim();
+		const form = await request.formData();
+		const confirmName = String(form.get('confirmName') ?? '').trim();
+		let volumes: string[];
+		try {
+			volumes = JSON.parse(String(form.get('volumes') ?? '[]'));
+		} catch {
+			return fail(400, { deleteError: t('stack.unknownError') });
+		}
 		if (confirmName !== params.name) {
 			return fail(400, { deleteError: t('stack.deleteNameMismatch') });
 		}
@@ -151,6 +159,7 @@ export const actions: Actions = {
 			if (containers.some((c) => c.State === 'running' || c.State === 'restarting')) {
 				return fail(409, { deleteError: t('stack.deleteStillRunning') });
 			}
+			await rememberOwners(server);
 			await deleteStack(server.baseUrl, decrypt(server.agentTokenEnc), params.name);
 		} catch (e) {
 			const msg = e instanceof AgentError ? e.message : t('stack.deleteFailed');
@@ -158,6 +167,13 @@ export const actions: Actions = {
 		}
 		// Cache-Eintrag entfernen, damit die Übersicht sofort stimmt
 		await db.delete(stacks).where(and(eq(stacks.serverId, server.id), eq(stacks.name, params.name), eq(stacks.kind, 'stack')));
+		forgetLeftovers(server.id);
+		// Erst jetzt gehören die Volumes zu keinem Stack mehr. Was der Agent nicht
+		// löschen kann, steht weiter beim Server unter „Aufräumen“.
+		if (volumes.length) {
+			const kept = await removeLeftovers(server, { volumes }).then((r) => r.failed.length > 0, () => true);
+			if (kept) redirect(303, '/settings/servers');
+		}
 		redirect(303, '/');
 	},
 

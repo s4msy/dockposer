@@ -9,6 +9,7 @@ import { isPodKind, type StackKind } from '#lib/updates.ts';
 import { engine } from '#lib/server/alerts/engine.ts';
 import { recordUpdateRun } from '#lib/server/updates/run.ts';
 import { markUpdating } from '#lib/server/updates/running.ts';
+import { forgetLeftovers, rememberOwners } from '#lib/server/leftovers.ts';
 import { checkStackUpdates } from '#lib/server/updates/checker.ts';
 import { syncUpdateAlert } from '#lib/server/updates/notify.ts';
 
@@ -28,6 +29,8 @@ export const POST: RequestHandler = async ({ locals, params, url }) => {
 
 	// Eigene Aktionen sollen keine Exit-Alerts auslösen (Projektname = normalisierter Ordnername)
 	engine.suppress(server.id, params.stack.toLowerCase().replace(/[^a-z0-9_-]/g, ''));
+	// Was der Container jetzt benutzt, ist danach vielleicht ein Rest
+	if (!isPod && params.action !== 'restart') await rememberOwners(server);
 	try {
 		const upstream = await agentStream(
 			server.baseUrl,
@@ -95,6 +98,7 @@ export const POST: RequestHandler = async ({ locals, params, url }) => {
 						console.error('[updates] Aufzeichnung fehlgeschlagen:', e)
 					);
 					finished();
+					forgetLeftovers(server.id);
 					// Frisch nachprüfen: Der Feed stimmt sofort, und eine offene
 					// „Update verfügbar"-Meldung verschwindet, statt bis zum nächsten
 					// Prüflauf (Default 6 h) im Alert-Center stehen zu bleiben.
@@ -103,6 +107,10 @@ export const POST: RequestHandler = async ({ locals, params, url }) => {
 						.catch((e) => console.warn('[updates] Nachprüfung fehlgeschlagen:', e));
 				}
 			})();
+		}
+
+		if (params.action !== 'update' && !isPod) {
+			body = body.pipeThrough(new TransformStream({ flush: () => forgetLeftovers(server.id) })) as typeof body;
 		}
 
 		return new Response(body, {

@@ -30,6 +30,10 @@ export async function startAgent() {
 		stopped: ['wiki', 'ruht'],
 		timer: true,
 		compose: Object.fromEntries(['immich', 'paperless', 'wiki', 'umzug', 'getrennt'].map((n) => [n, `services:\n  app:\n    image: nginx:1 # ${n}\n`])),
+		holdLeftovers: null, // Promise: so lange misst der Agent
+		stuck: '', // lässt sich nicht löschen
+		owners: { images: {}, volumes: {} },
+		leftovers: { images: [], containers: [], volumes: [], folders: [], unchecked: [], owners: { images: {}, volumes: {} } },
 		unmanaged: [
 			{ name: 'umzug-app-1', image: 'nginx:1', project: 'umzug', working_dir: '/opt/docker/umzug', kind: 'external_stack' },
 			{ name: 'getrennt-app-1', image: 'nginx:1', project: 'getrennt', working_dir: '/opt/docker/getrennt', kind: 'external_stack' },
@@ -53,8 +57,26 @@ export async function startAgent() {
 		['GET /v1/usage', () => ({ items: [{ name: 'immich', cpu: 3.5, mem: 812e6 }, { name: 'nogon', scope: 'user', cpu: 0.4, mem: 1.5e9 }], disk: { free: 612e9, total: 1e12 } })],
 		['GET /v1/stats', () => []],
 		['GET /v1/unmanaged', () => state.unmanaged],
-		['GET /v1/prune/images', () => ({ images: 3, bytes: 1.5e9 })],
-		['POST /v1/prune/images', () => ({ images: 3, bytes: 1.5e9 })],
+		['GET /v1/leftovers', async () => {
+			await state.holdLeftovers;
+			return state.leftovers;
+		}],
+		['GET /v1/owners', () => state.owners],
+		['POST /v1/leftovers/delete', (_, body) => {
+			const want = JSON.parse(body);
+			const failed = [];
+			let removed = 0;
+			for (const [kind, key] of [['images', 'id'], ['containers', 'id'], ['volumes', 'name']]) {
+				for (const x of want[kind] ?? []) {
+					if (x === state.stuck) failed.push({ name: x, error: 'wird noch benutzt' });
+					else removed++;
+				}
+				state.leftovers[kind] = state.leftovers[kind].filter((l) => !want[kind]?.includes(l[key]) || l[key] === state.stuck);
+			}
+			return { removed, bytes: want.images?.length ? 4.2e9 : 0, failed };
+		}],
+		['GET /v1/stacks/:n/volumes', (n) => [{ name: `${n}_data`, anonymous: false, bytes: 1.8e9 }]],
+		['DELETE /v1/stacks/:n', (n) => ((state.stacks = state.stacks.filter((s) => s.name !== n)), { deleted: true, name: n })],
 		['GET /v1/git/status', () => ({ git_installed: true, is_repo: true, remote: '', branch: 'main', dirty_files: 0, path: '/srv/stacks' })],
 		['POST /v1/git/init', () => ({ repo_created: false, gitignore_written: false, gitignore_existed: true })],
 		['GET /v1/pods-autoupdate', () => timer(state.timer)],
@@ -113,7 +135,7 @@ export async function startAgent() {
 		const fn = match(req.method, path);
 		if (!fn) return res.writeHead(404).end(JSON.stringify({ error: `Testagent kennt ${req.method} ${path} nicht` }));
 		res.writeHead(200, { 'Content-Type': 'application/json' });
-		res.end(JSON.stringify(fn(body)));
+		res.end(JSON.stringify(await fn(body)));
 	});
 	await new Promise((r) => server.listen(0, '127.0.0.1', r));
 	return {

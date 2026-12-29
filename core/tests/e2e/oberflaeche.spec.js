@@ -16,6 +16,14 @@ async function openAll(page) {
 
 test.beforeAll(async ({ ready }) => {
 	const { db } = ready;
+	const id = (c) => 'sha256:' + c.repeat(64);
+	ready.agent.state.leftovers = {
+		images: [{ id: id('a'), name: 'nginx', tagged: false, stacks: ['immich'], bytes: 3e9, created: 1_790_000_000 }],
+		containers: [{ id: 'c', name: 'immich-alt-1', service: 'alt', stack: 'immich', state: 'exited' }],
+		volumes: [{ name: 'immich_alt', anonymous: false, stack: 'immich', bytes: null }],
+		folders: [{ stack: 'immich', name: 'alt', bytes: 5e9, partial: false }],
+		unchecked: ['kaputt'], owners: { images: {}, volumes: {} }
+	};
 	// Von jeder Sorte etwas, damit alle Formulare erscheinen
 	const now = Math.floor(Date.now() / 1000);
 	for (const m of ['a', 'b']) db.prepare("insert into alerts(rule_type,server_id,severity,message,fired_at) values('crash_loop',1,'critical',?,?)").run(m, now);
@@ -66,7 +74,7 @@ for (const accept of [true, false]) {
 		}
 		expect(wrong).toEqual([]);
 		// Aktionen, deren Formular erst nach einem anderen Schritt erscheint
-		const later = ['totpConfirm', 'totpDisable', 'prune'];
+		const later = ['totpConfirm', 'totpDisable'];
 		const all = new Set(routes.filter((r) => pages.includes(r.path)).flatMap((r) => r.actions));
 		const missing = [...all].filter((a) => !seen.has(`?/${a}`) && !later.includes(a) && a !== 'totpStart');
 		expect(missing, 'Aktionen ohne geprüftes Formular').toEqual([]);
@@ -81,6 +89,8 @@ test('Barrierefreiheit: alle Seiten in allen Farbpaletten', async ({ browser, re
 	const violations = new Set();
 	const check = async (path) => {
 		await page.goto(path);
+		await openAll(page);
+		await page.waitForLoadState('networkidle'); // Reste kommen nach
 		await openAll(page);
 		await page.evaluate(axe);
 		for (const theme of THEMES) {

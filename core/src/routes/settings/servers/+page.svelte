@@ -3,6 +3,7 @@
 	import { enhance } from '$app/forms';
 	import { page } from '$app/state';
 	import { translator } from '#lib/i18n/index.ts';
+	import ServerLeftovers from '#lib/components/ServerLeftovers.svelte';
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 	const t = $derived(translator(page.data.locale ?? 'en'));
 	let showAdd = $state(false);
@@ -16,13 +17,6 @@
 		navigator.clipboard.writeText(token);
 		copied = true;
 		setTimeout(() => (copied = false), 2000);
-	}
-
-	// GB/MB für die Anzeige — Docker rechnet dezimal, wir bleiben dabei.
-	function formatBytes(bytes: number): string {
-		if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(1)} GB`;
-		if (bytes >= 1e6) return `${Math.round(bytes / 1e6)} MB`;
-		return `${Math.round(bytes / 1e3)} kB`;
 	}
 </script>
 
@@ -86,45 +80,7 @@
 			{/if}
 		</details>
 
-		<details style="margin-top: var(--space-2);">
-			<summary>{t('servers.cleanup')}</summary>
-			<p style="color: var(--color-text-dim);">{t('servers.cleanupHint')}</p>
-
-			{#if form?.prune?.id === server.id}
-				<p role="status" style="color: {form.prune.done ? 'var(--color-ok)' : 'inherit'};">
-					{#if form.prune.done}
-						{t('servers.pruneDone', { images: form.prune.images, size: formatBytes(form.prune.bytes) })}
-					{:else if form.prune.images === 0}
-						{t('servers.pruneNothing')}
-					{:else}
-						{t('servers.pruneFound', { images: form.prune.images, size: formatBytes(form.prune.bytes) })}
-					{/if}
-				</p>
-			{/if}
-
-			<div style="display: flex; gap: var(--space-2);">
-				<form method="POST" action="?/pruneInfo" {@attach enhance()} style="flex: 1;">
-					<input type="hidden" name="id" value={server.id} />
-					<button style="background: transparent; color: var(--color-text); border: 1px solid var(--color-control); width: 100%;">
-						{t('servers.pruneCheck')}
-					</button>
-				</form>
-				{#if form?.prune?.id === server.id && !form.prune.done && form.prune.images > 0}
-					<form
-						method="POST"
-						action="?/prune"
-						{@attach enhance(({ cancel }) => {
-							if (!confirm(t('servers.pruneConfirm', { images: form?.prune?.images ?? 0 }))) return cancel();
-							return async ({ update }) => update({ reset: false });
-						})}
-						style="flex: 1;"
-					>
-						<input type="hidden" name="id" value={server.id} />
-						<button style="width: 100%;">{t('servers.pruneRun')}</button>
-					</form>
-				{/if}
-			</div>
-		</details>
+		<ServerLeftovers serverId={server.id} />
 
 		<details style="margin-top: var(--space-2);">
 			<summary>

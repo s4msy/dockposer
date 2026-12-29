@@ -1,3 +1,4 @@
+import type { LeftContainer, LeftFolder, LeftImage, LeftoverRequest, LeftoverResult, LeftVolume } from '#lib/leftovers.ts';
 import type { StackKind } from '#lib/updates.ts';
 // Agent-Client: Core → Agent, HTTP + Bearer-Token. TLS macht der Proxy vor dem Agent.
 
@@ -332,22 +333,28 @@ export const deletePin = (baseUrl: string, token: string, stack: string) =>
 		20_000
 	);
 
-// ── Aufräumen ───────────────────────────────────────────────────────────
-export interface AgentPrune {
-	images: number;
-	bytes: number;
-	error?: string;
-	output?: string;
+// ── Reste (ab Agent 0.9.8) ──────────────────────────────────────────────
+export interface AgentLeftovers {
+	images: LeftImage[];
+	containers: LeftContainer[];
+	volumes: LeftVolume[];
+	folders: LeftFolder[];
+	unchecked: string[];
+	owners: { images: Record<string, string[]>; volumes: Record<string, string> };
 }
 
-/** Was ließe sich freigeben? Reine Auskunft, verändert nichts. */
-export const fetchPruneInfo = (baseUrl: string, token: string) =>
-	agentFetch<AgentPrune>(baseUrl, token, '/v1/prune/images', {}, 20_000);
+// Volumes messen heißt: die Platte ablaufen. Auf vollen Servern dauert das Minuten.
+export const fetchLeftovers = (baseUrl: string, token: string) =>
+	agentFetch<AgentLeftovers>(baseUrl, token, '/v1/leftovers', {}, 290_000);
 
-/** Ungetaggte Images löschen. Antwort enthält die tatsächlich freigegebene Menge. */
-export const runPrune = (baseUrl: string, token: string) =>
-	// Löschen vieler Ebenen dauert auf langsamen Platten spürbar — großzügiges Limit.
-	agentFetch<AgentPrune>(baseUrl, token, '/v1/prune/images', { method: 'POST' }, 180_000);
+export const fetchOwners = (baseUrl: string, token: string) =>
+	agentFetch<AgentLeftovers['owners']>(baseUrl, token, '/v1/owners', {}, 10_000);
+
+export const deleteLeftovers = (baseUrl: string, token: string, what: LeftoverRequest) =>
+	agentFetch<LeftoverResult>(baseUrl, token, '/v1/leftovers/delete', { method: 'POST', body: JSON.stringify(what) }, 290_000);
+
+export const fetchStackVolumes = (baseUrl: string, token: string, stack: string) =>
+	agentFetch<LeftVolume[]>(baseUrl, token, `/v1/stacks/${encodeURIComponent(stack)}/volumes`, {}, 50_000);
 
 // ── Pods (Podman/Quadlet, ab Agent 0.5.0) ───────────────────────────────
 // Gleiches Format wie Stacks: Liste, ps und Stats sind deckungsgleich.

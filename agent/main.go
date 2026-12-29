@@ -32,7 +32,7 @@ import (
 	"time"
 )
 
-const version = "0.9.7"
+const version = "0.9.8"
 
 var (
 	token      string
@@ -95,8 +95,10 @@ func main() {
 	mux.HandleFunc("POST /v1/stacks/{name}/down", dockerOnly(action("down")))
 	mux.HandleFunc("POST /v1/stacks/{name}/pull", dockerOnly(action("pull")))
 	mux.HandleFunc("POST /v1/stacks/{name}/restart", dockerOnly(action("restart")))
-	mux.HandleFunc("GET /v1/prune/images", dockerOnly(handlePruneInfo))
-	mux.HandleFunc("POST /v1/prune/images", dockerOnly(handlePrune))
+	mux.HandleFunc("GET /v1/leftovers", dockerOnly(handleLeftovers))
+	mux.HandleFunc("GET /v1/owners", dockerOnly(handleOwners))
+	mux.HandleFunc("POST /v1/leftovers/delete", dockerOnly(handleLeftoversDelete))
+	mux.HandleFunc("GET /v1/stacks/{name}/volumes", dockerOnly(handleStackVolumes))
 	mux.HandleFunc("GET /v1/events", handleEvents)
 	mux.HandleFunc("GET /v1/containers/{id}/logs", dockerOnly(handleLogs))
 	mux.HandleFunc("GET /v1/pods", handlePods)
@@ -676,8 +678,8 @@ func handleStackCreate(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleStackDelete: Stack-Ordner entfernen. Voraussetzung: kein Container läuft.
-// Volumes bleiben unangetastet — deren Löschung ist die gefährlichste Operation
-// und bleibt der CLI vorbehalten. Der Core prüft „down" zusätzlich; hier ist die
+// Volumes bleiben hier unangetastet; der Core löscht sie auf ausdrücklichen Wunsch
+// danach als Reste (leftovers.go). Der Core prüft „down" zusätzlich; hier ist die
 // serverseitige Absicherung, damit kein laufender Stack unter den Füßen wegbricht.
 func handleStackDelete(w http.ResponseWriter, r *http.Request) {
 	dir, ok := stackDir(w, r)

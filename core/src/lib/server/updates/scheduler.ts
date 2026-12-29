@@ -10,6 +10,7 @@ import { agentStream, agentBase, fetchAutoUpdateTimer, fetchImages, fetchUnmanag
 import { checkStackUpdates, type UpdateEntry } from './checker';
 import { recordUpdateRun } from './run';
 import { markUpdating } from './running';
+import { forgetLeftovers, rememberOwners } from '#lib/server/leftovers.ts';
 import { syncUpdateAlert, clearUpdateAlert } from './notify';
 
 // Leer, 0 oder Unsinn ergäbe ein Intervall von 0 ms — Dauerfeuer auf die Registries
@@ -40,6 +41,7 @@ async function runPolicyUpdate(server: typeof servers.$inferSelect, stackName: s
 		buffer += `\nevent-los abgebrochen: ${e}`;
 	}
 	await recordUpdateRun(server.id, stackName, 'policy', buffer, startedAt, kind).finally(finished);
+	forgetLeftovers(server.id);
 	// Nach dem Lauf frisch prüfen, damit der Feed stimmt
 	const after = await checkStackUpdates(server, stackName, kind).catch(() => null);
 	if (after) await syncUpdateAlert(server.id, stackName, after, 'auto', false).catch(() => {});
@@ -81,6 +83,7 @@ async function recordExternalPodUpdate(server: typeof servers.$inferSelect, stac
 async function checkAll() {
 	const allServers = await db.select().from(servers);
 	for (const server of allServers) {
+		await rememberOwners(server); // auch für Updates, die später per SSH laufen
 		// Pods: Automatisch heißt bei Podman der systemd-Timer — einer für die
 		// rootless, einer für die rootful Pods. Dockposer führt dort nichts selbst
 		// aus, sondern prüft, meldet und protokolliert.

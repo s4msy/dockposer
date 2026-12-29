@@ -6,6 +6,7 @@ pods.go
 pods_edit.go
 pods_update.go
 prune.go
+leftovers.go
 update.go
 pods_fs.go
 usage.go

@@ -209,6 +209,24 @@ export const updateRuns = sqliteTable('update_runs', {
 });
 
 
+// ── Herkunft von Images und namenlosen Volumes ──────────────────────────
+// Docker vergisst sie, sobald ein Update den Container ersetzt hat. Bewusst mit
+// dem Namen statt einem Verweis auf stacks: Die Auskunft wird gerade dann
+// gebraucht, wenn der Stack gelöscht ist.
+export const resourceOwners = sqliteTable(
+	'resource_owners',
+	{
+		serverId: integer('server_id')
+			.notNull()
+			.references(() => servers.id, { onDelete: 'cascade' }),
+		kind: text('kind', { enum: ['image', 'volume'] }).notNull(),
+		ref: text('ref').notNull(), // Image-ID bzw. Volume-Name
+		stack: text('stack').notNull(),
+		seenAt: integer('seen_at', { mode: 'timestamp' }).notNull()
+	},
+	(t) => [uniqueIndex('resource_owners_idx').on(t.serverId, t.kind, t.ref, t.stack)]
+);
+
 // ── Registry-Zugangsdaten (M5) ──────────────────────────────────────────
 // Pro Registry-Host ein Eintrag — realistisch hat man eine private Registry,
 // nicht zwanzig. Das Secret liegt AES-verschlüsselt (wie die Agent-Tokens).

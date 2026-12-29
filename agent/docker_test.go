@@ -153,6 +153,74 @@ func TestDocker(t *testing.T) {
 		}
 	})
 
+	t.Run("Reste: gelöscht wird nur, was kein Stack mehr braucht", func(t *testing.T) {
+		const name = "dockposer-test-reste"
+		all := base + "    volumes: [\"daten:/a\", \"alt:/b\"]\n  weg:\n    image: dockposer-test-alt:1\n    network_mode: none\n    stop_grace_period: 0s\n    volumes: [/namenlos]\nvolumes:\n  daten:\n  alt:\n"
+		dir := stack(t, stacksDir, name, map[string]string{"compose.yaml": all})
+		sh(t, "", "docker", "tag", testImage, "dockposer-test-alt:0")
+		// Eigenes Image, damit es nach dem Umtaggen wirklich namenlos ist
+		const c = "dockposer-test-kopie"
+		sh(t, "", "docker", "create", "--network", "none", "--name", c, testImage)
+		sh(t, "", "sh", "-c", "docker export "+c+" | docker import --change 'ENTRYPOINT [\"/wait\"]' - dockposer-test-alt:1; docker rm "+c)
+		old := sh(t, "", "docker", "image", "inspect", "-f", "{{.Id}}", "dockposer-test-alt:1")
+		t.Cleanup(func() {
+			exec.Command("docker", "compose", "-p", name, "down", "-v").Run()
+			exec.Command("docker", "volume", "rm", name+"_daten", name+"_alt").Run()
+			exec.Command("docker", "rmi", "-f", "dockposer-test-alt:0", "dockposer-test-alt:1", old).Run()
+		})
+		sh(t, dir, "docker", "compose", "up", "-d")
+		scan := func() leftovers {
+			l, _, _, err := scanLeftovers(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			return l
+		}
+		var anon string
+		for v, s := range scan().Owners.Volumes {
+			if s == name {
+				anon = v
+			}
+		}
+		if anon == "" || len(scan().Owners.Images[old]) != 1 {
+			t.Fatal("Zuordnung fehlt")
+		}
+
+		// Dienst „weg" und Volume „alt" verschwinden aus der Datei, das Image bekommt einen Nachfolger
+		os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte(base+"    volumes: [\"daten:/a\"]\nvolumes:\n  daten:\n"), 0o644)
+		sh(t, dir, "docker", "compose", "up", "-d")
+		sh(t, "", "docker", "tag", testImage, "dockposer-test-alt:1")
+
+		remove := func(body string) string {
+			rec := httptest.NewRecorder()
+			handleLeftoversDelete(rec, httptest.NewRequest("POST", "/", strings.NewReader(body)))
+			return rec.Body.String()
+		}
+		l := scan()
+		if len(l.Containers) != 1 || l.Containers[0].Service != "weg" {
+			t.Fatalf("Container: %+v", l.Containers)
+		}
+		// Noch benutzt: Image und namenloses Volume des verwaisten Containers, Daten des Stacks
+		out := remove(`{"images":["` + old + `"],"volumes":["` + anon + `","` + name + `_daten"]}`)
+		if !strings.Contains(out, `"removed":0`) {
+			t.Fatalf("Benutztes gelöscht: %s", out)
+		}
+		sh(t, dir, "docker", "compose", "stop")
+		out = remove(`{"containers":["` + l.Containers[0].ID + `"],"images":[],"volumes":["` + name + `_daten"]}`)
+		if !strings.Contains(out, `"removed":1`) {
+			t.Fatal(out)
+		}
+		out = remove(`{"images":["` + old + `"],"volumes":["` + anon + `","` + name + `_alt"]}`)
+		if !strings.Contains(out, `"removed":3`) {
+			t.Fatal(out)
+		}
+		sh(t, "", "docker", "volume", "inspect", name+"_daten")
+		sh(t, "", "docker", "image", "inspect", testImage)
+		if len(volumeSizes(context.Background())) == 0 {
+			t.Error("Volume-Größen fehlen")
+		}
+	})
+
 	t.Run("down läuft zu Ende, auch wenn niemand mehr zuhört", func(t *testing.T) {
 		const name = "dockposer-test-down"
 		dir := stack(t, stacksDir, name, map[string]string{"compose.yaml": base})
